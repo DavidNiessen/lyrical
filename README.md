@@ -22,13 +22,13 @@ Lyrical is a desktop app for DJs. It listens to your mix, recognises the track f
 
 ## Development
 
-You need Node.js 24, stable Rust and the [system packages for Tauri](https://tauri.app/start/prerequisites/).
+You need Node.js 24, stable Rust and the [system packages for Tauri](https://tauri.app/start/prerequisites/). [Build from source](https://davidniessen.github.io/lyrical/docs/build-from-source/) lists what macOS and Linux need on top.
 
 ```sh
 git clone https://github.com/DavidNiessen/lyrical.git
 cd lyrical
 npm ci
-npm run tauri build
+npm run tauri dev
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) shows how the code fits together, which checks to run and how releases are made.
