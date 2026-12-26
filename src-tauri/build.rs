@@ -11,9 +11,15 @@ const LIBRARIES: [&str; 4] = [
 
 fn main() {
     collect_libraries();
-    if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux") {
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if os == "linux" {
         // Beside the binary while developing, in the app's folder once installed.
         println!("cargo:rustc-link-arg-bins=-Wl,-rpath,$ORIGIN:$ORIGIN/../lib/Lyrical");
+    }
+    if os != "windows" && env::var("PROFILE").is_ok_and(|profile| profile == "debug") {
+        // Test programs are further away. Releases must not name this folder.
+        let folder = fs::canonicalize("gen/libraries").expect("just created");
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,{}", folder.display());
     }
     tauri_build::build();
 }
