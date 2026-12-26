@@ -1,0 +1,21 @@
+---
+import type { Line } from '../data/records';
+interface Props {
+  lines: Line[];
+  /** Makes the first line the page's main heading. */
+  heading?: boolean;
+}
+const { lines, heading = false } = Astro.props;
+---
+{
+  lines.map((line, i) => {
+    const Tag = heading && i === 0 ? 'h1' : 'p';
+    return (
+      <Tag class="line" data-line data-state={i === 0 ? 'now' : 'next'} style={`--away:${Math.min(i, 4)}`}>
+        {line.text.split(' ').map((word, w) => (
+          <Fragment><span class="word" data-beat={line.beats[w]}>{word}</span>{' '}</Fragment>
+        ))}
+      </Tag>
+    );
+  })
+}
