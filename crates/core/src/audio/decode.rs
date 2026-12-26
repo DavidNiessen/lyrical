@@ -19,6 +19,18 @@ pub struct Audio {
 }
 
 impl Audio {
+    /// The part between two moments in seconds.
+    pub fn cut(&self, from: f64, to: f64) -> Audio {
+        let at =
+            |seconds: f64| ((seconds.max(0.0) * self.rate as f64) as usize).min(self.left.len());
+        let range = at(from)..at(to).max(at(from));
+        Audio {
+            rate: self.rate,
+            left: self.left[range.clone()].to_vec(),
+            right: self.right[range].to_vec(),
+        }
+    }
+
     pub fn seconds(&self) -> f64 {
         self.left.len() as f64 / self.rate as f64
     }
@@ -43,7 +55,18 @@ impl Audio {
     }
 }
 
+/// Decodes a whole file. Broken files give an error, even where the decoder
+/// itself gives up.
 pub fn decode(path: &Path) -> Result<Audio> {
+    std::panic::catch_unwind(|| read(path)).unwrap_or_else(|_| {
+        Err(Error::Decode {
+            path: path.to_path_buf(),
+            reason: "the file is damaged".into(),
+        })
+    })
+}
+
+fn read(path: &Path) -> Result<Audio> {
     let unreadable = |reason: String| Error::Decode {
         path: path.to_path_buf(),
         reason,

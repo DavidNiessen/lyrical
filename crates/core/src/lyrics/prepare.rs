@@ -226,6 +226,25 @@ impl Studio {
         })
     }
 
+    /// Finds out when the words of one corrected line are sung. `vocals` is a
+    /// short cut of the track that starts at `offset` seconds.
+    pub fn retime(&mut self, vocals: &Vocals, offset: f64, text: &str) -> Result<Vec<Word>> {
+        let words: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+        let range = 0.0..vocals.samples.len() as f64 / RATE as f64;
+        let emissions = self.listen(vocals, &range)?;
+        let spans = complete(self.aligner.align(&emissions, &words), range.end);
+        Ok(words
+            .into_iter()
+            .zip(spans)
+            .map(|(text, span)| Word {
+                text,
+                start: offset + span.start,
+                end: offset + span.end,
+                confidence: span.confidence,
+            })
+            .collect())
+    }
+
     /// Transcribes one phrase, trying harder when the voice is hard to hear.
     fn hear(&mut self, vocals: &Vocals, range: Range<f64>) -> Result<Option<Phrase>> {
         let cut = |samples: &[f32]| {

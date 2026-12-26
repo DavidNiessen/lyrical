@@ -108,15 +108,15 @@ impl Print {
         let (peaks, rows) = bytes[12..].split_at(peak_count * 5);
         Ok(Self::new(
             peaks
-                .chunks_exact(5)
+                .as_chunks::<5>()
+                .0
+                .iter()
                 .map(|c| Peak {
                     frame: u32::from_le_bytes([c[0], c[1], c[2], c[3]]),
                     bin: c[4],
                 })
                 .collect(),
-            rows.chunks_exact(BANDS)
-                .map(|c| c.try_into().expect("chunk size"))
-                .collect(),
+            rows.as_chunks::<BANDS>().0.to_vec(),
         ))
     }
 }

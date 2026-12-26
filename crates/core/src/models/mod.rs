@@ -1,6 +1,7 @@
 //! Speech models that run on the DJ's own machine through ONNX Runtime.
 
 pub mod align;
+pub mod download;
 pub mod separate;
 pub mod transcribe;
 
