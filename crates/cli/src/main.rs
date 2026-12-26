@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 mod lyrics;
+mod mix;
 mod rehearse;
 
 #[derive(Parser)]
@@ -18,9 +19,11 @@ enum Command {
     Rehearse(rehearse::Options),
     /// Prepare and print the lyrics of single files.
     Lyrics(lyrics::Options),
+    /// Write a short mix of two files, to try the app without gear.
+    Mix(mix::Options),
 }
 
-type Outcome = Result<(), Box<dyn std::error::Error>>;
+type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> Outcome {
     tracing_subscriber::fmt()
@@ -31,6 +34,7 @@ fn main() -> Outcome {
     match Arguments::parse().command {
         Command::Rehearse(options) => rehearse::run(options),
         Command::Lyrics(options) => lyrics::run(options),
+        Command::Mix(options) => mix::run(options),
     }
 }
 

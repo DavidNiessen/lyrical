@@ -1,5 +1,6 @@
 //! Reads title, artist and cover from a music file.
 
+use std::io::Cursor;
 use std::path::Path;
 
 use lofty::config::ParseOptions;
@@ -21,10 +22,16 @@ pub struct Tags {
 }
 
 pub fn read(path: &Path) -> Tags {
+    read_data(path, &std::fs::read(path).unwrap_or_default())
+}
+
+/// Like [`read`], for a file that is already in memory.
+pub fn read_data(path: &Path, data: &[u8]) -> Tags {
     let mut tags = Tags::default();
-    let file = Probe::open(path)
-        .map(|probe| probe.options(ParseOptions::new()))
-        .and_then(|probe| probe.guess_file_type().map_err(Into::into))
+    let file = Probe::new(Cursor::new(data))
+        .options(ParseOptions::new())
+        .guess_file_type()
+        .map_err(Into::into)
         .and_then(|probe| probe.read());
     if let Ok(file) = file {
         tags.seconds = file.properties().duration().as_secs_f64();

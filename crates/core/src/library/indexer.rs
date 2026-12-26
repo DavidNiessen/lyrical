@@ -9,13 +9,14 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+use parking_lot::Mutex;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use super::store::{Found, LyricsState, Store, Track};
 use super::{cover, tags};
-use crate::audio::decode::decode;
+use crate::audio::decode::{decode, decode_data};
 use crate::error::{Error, Result};
 use crate::lyrics::prepare::Studio;
 use crate::lyrics::search::Search;
@@ -29,7 +30,7 @@ const EXTENSIONS: [&str; 10] = [
 /// Files decoded at the same time.
 const HANDS: usize = 3;
 /// Newly heard tracks after which the live recognition is refreshed.
-const BATCH: usize = 24;
+const BATCH: u64 = 24;
 /// Audio around a line that is used to time it again.
 const MARGIN: f64 = 1.5;
 
@@ -400,38 +401,42 @@ impl Worker {
     }
 
     /// Reads tags, cover and sound of every file in `tracks`.
-    fn listen(&mut self, tracks: &[(i64, PathBuf)]) -> Result<()> {
+    fn listen(&self, tracks: &[(i64, PathBuf)]) -> Result<()> {
         let mut progress = Progress::new(Activity::Listening);
         progress.total = tracks.len() as u64;
         self.tell(progress.clone());
         let begun = Instant::now();
-        let hands = rayon::ThreadPoolBuilder::new()
+        let progress = Mutex::new(progress);
+        let ears = Ears {
+            store: &self.store,
+            disk: Mutex::new(()),
+        };
+        let (signals, notify) = (&self.signals, &self.notify);
+        let work = |(id, path): &(i64, PathBuf)| -> Result<()> {
+            if signals.interrupt.load(Ordering::Relaxed) {
+                return Err(Error::Cancelled);
+            }
+            ears.learn(*id, path)?;
+            if let Some(track) = ears.store.track(*id)? {
+                notify(Change::Track(Box::new(track)));
+            }
+            let mut progress = progress.lock();
+            progress.done += 1;
+            let each = begun.elapsed().as_secs_f64() / progress.done as f64;
+            progress.seconds_left = Some(each * (progress.total - progress.done) as f64);
+            notify(Change::Progress(progress.clone()));
+            if progress.done.is_multiple_of(BATCH) {
+                notify(Change::Recognizable);
+            }
+            Ok(())
+        };
+        let outcome = rayon::ThreadPoolBuilder::new()
             .num_threads(HANDS)
             .build()
-            .map_err(|e| Error::Invalid(e.to_string()))?;
-        for batch in tracks.chunks(BATCH) {
-            for group in batch.chunks(HANDS) {
-                if self.interrupted() {
-                    (self.notify)(Change::Recognizable);
-                    return Err(Error::Cancelled);
-                }
-                let store = &self.store;
-                hands.install(|| {
-                    group
-                        .par_iter()
-                        .try_for_each(|(id, path)| learn(store, *id, path))
-                })?;
-                for (id, _) in group {
-                    self.tell_track(*id)?;
-                }
-                progress.done += group.len() as u64;
-                let each = begun.elapsed().as_secs_f64() / progress.done as f64;
-                progress.seconds_left = Some(each * (progress.total - progress.done) as f64);
-                self.tell(progress.clone());
-            }
-            (self.notify)(Change::Recognizable);
-        }
-        Ok(())
+            .map_err(|e| Error::Invalid(e.to_string()))?
+            .install(|| tracks.par_iter().with_max_len(1).try_for_each(work));
+        notify(Change::Recognizable);
+        outcome
     }
 
     fn open_studio(&mut self) -> Result<()> {
@@ -594,21 +599,42 @@ impl Worker {
     }
 }
 
-fn learn(store: &Store, id: i64, path: &Path) -> Result<()> {
-    let tags = tags::read(path);
-    match decode(path) {
-        Ok(audio) => {
-            let print = Print::of(&audio);
-            let cover = tags.cover.as_deref().and_then(cover::prepare);
-            store.save_listened(id, &tags, &print, cover.as_ref())
-        }
-        Err(error) => {
-            tracing::warn!("{error}");
-            let reason = match error {
-                Error::Decode { reason, .. } => reason,
-                other => other.to_string(),
-            };
-            store.save_problem(id, &tags, &reason)
+struct Ears<'a> {
+    store: &'a Store,
+    /// Files are read one after the other. Slow drives get much slower when
+    /// they have to jump between files.
+    disk: Mutex<()>,
+}
+
+impl Ears<'_> {
+    fn learn(&self, id: i64, path: &Path) -> Result<()> {
+        let data = {
+            let _turn = self.disk.lock();
+            std::fs::read(path)
+        };
+        let data = match data {
+            Ok(data) => data,
+            Err(error) => {
+                tracing::warn!("{}: {error}", path.display());
+                let tags = tags::read_data(path, &[]);
+                return self.store.save_problem(id, &tags, &error.to_string());
+            }
+        };
+        let tags = tags::read_data(path, &data);
+        match decode_data(path, data) {
+            Ok(audio) => {
+                let print = Print::of(&audio);
+                let cover = tags.cover.as_deref().and_then(cover::prepare);
+                self.store.save_listened(id, &tags, &print, cover.as_ref())
+            }
+            Err(error) => {
+                tracing::warn!("{error}");
+                let reason = match error {
+                    Error::Decode { reason, .. } => reason,
+                    other => other.to_string(),
+                };
+                self.store.save_problem(id, &tags, &reason)
+            }
         }
     }
 }
