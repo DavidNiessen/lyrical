@@ -1,0 +1,27 @@
+---
+title: Prepare your library
+description: Index your music and get the lyrics ready before the gig.
+order: 2
+---
+
+Do this at home and leave plenty of time. Writing lyrics for a big collection can take many hours.
+
+## Add your music
+
+Open **Library** and add the folder your music is in. Lyrical reads FLAC, MP3, AAC and M4A, ALAC, WAV, AIFF and OGG files.
+
+## Download the models
+
+The first time, Lyrical asks before it downloads the models that write the lyrics. They need 2.3 GB and are downloaded only once. After that, writing lyrics happens on your own computer.
+
+## Let it write
+
+On a fast graphics card, expect about 40 to 100 seconds for each track. That makes 1,000 tracks an 11 to 28 hour job, so start with the music for your next set.
+
+Lyrical stops writing while a set is running and leaves the computer to your show.
+
+## Look over the results
+
+Tracks that Lyrical isn't sure about are collected under **To check**. See [Correct the lyrics](/lyrical/docs/correct-lyrics/) for how to fix them.
+
+Very chopped or unclear vocals stay without text. Lyrical shows no words there rather than wrong ones.

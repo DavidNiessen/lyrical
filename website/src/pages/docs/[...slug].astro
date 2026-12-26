@@ -2,6 +2,7 @@
 import { getCollection, render } from 'astro:content';
 import Base from '../../layouts/Base.astro';
 import { path, repo } from '../../lib/paths';
+import { latestRelease } from '../../lib/releases';
 
 export async function getStaticPaths() {
   const pages = (await getCollection('docs')).sort((a, b) => a.data.order - b.data.order);
@@ -14,6 +15,7 @@ export async function getStaticPaths() {
 const { page, pages, next } = Astro.props;
 const { Content, headings } = await render(page);
 const link = (id: string) => path(id === 'index' ? 'docs/' : `docs/${id}/`);
+const released = (await latestRelease()) !== null;
 const parts = headings.filter((h) => h.depth === 2);
 ---
 
@@ -31,6 +33,14 @@ const parts = headings.filter((h) => h.depth === 2);
     <main id="main">
       <h1>{page.data.title}</h1>
       <p class="intro">{page.data.description}</p>
+      {
+        !released && (
+          <p class="early">
+            The first version isn't out yet. These pages describe the app as it is being tested now, so
+            details can still change.
+          </p>
+        )
+      }
       <article><Content /></article>
       <p class="after">
         {next && <a class="next" href={link(next.id)}>Next: {next.data.title}</a>}
@@ -156,6 +166,14 @@ const parts = headings.filter((h) => h.depth === 2);
     line-height: 1.5;
     color: var(--quiet);
     text-wrap: pretty;
+  }
+
+  .early {
+    margin-top: 1.6rem;
+    padding: 0.9rem 1.1rem;
+    border-radius: 5px;
+    background: var(--raised);
+    border: 1px solid var(--rule);
   }
 
   article {
