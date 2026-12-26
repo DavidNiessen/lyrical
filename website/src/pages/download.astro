@@ -39,7 +39,11 @@ const day = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'UTC
           <section>
             <h2>Before you install</h2>
             <p>
-              The installers are not signed yet, so Windows and macOS warn you the first time you open one.
+              The installers are not signed with a paid developer certificate, so Windows and macOS warn you
+              the first time. On Windows, choose <b>More info</b>, then <b>Run anyway</b>. On a Mac, try to
+              open Lyrical once, then go to <b>System Settings</b>, <b>Privacy &amp; Security</b> and choose{' '}
+              <b>Open Anyway</b>. <a href="https://support.apple.com/en-us/102445">Apple explains</a> what the
+              warning means.
               {release.checksums && (
                 <>
                   {' '}
