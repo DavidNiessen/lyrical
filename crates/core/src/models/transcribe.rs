@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use ort::session::{Session, SessionInputValue};
 use ort::value::TensorRef;
+use rayon::prelude::*;
 use realfft::num_complex::Complex;
 use realfft::{RealFftPlanner, RealToComplex};
 
@@ -23,6 +24,10 @@ const FRAMES: usize = 3_000;
 /// Decoder lengths. Fixed sizes spare the graphics driver a recompile per word.
 const LENGTHS: [usize; 4] = [32, 64, 128, 224];
 
+/// Texts judged in one go. One question at a time leaves the graphics card
+/// waiting for most of the time.
+pub const TOGETHER: usize = 8;
+
 const END: u32 = 50_257;
 const START: u32 = 50_258;
 const FIRST_LANGUAGE: u32 = 50_259;
@@ -30,6 +35,8 @@ const LAST_LANGUAGE: u32 = 50_358;
 const TRANSCRIBE: u32 = 50_360;
 const NO_TIMESTAMPS: u32 = 50_364;
 const SPACE: usize = 220;
+/// One impossible word should not outweigh all others.
+const UNTHINKABLE: f32 = -12.0;
 
 #[derive(Clone, Debug)]
 pub struct Transcript {
@@ -47,6 +54,8 @@ pub struct Heard {
 pub struct Transcriber {
     encoder: Session,
     decoder: Session,
+    /// The same model, set up for [`TOGETHER`] texts.
+    jury: Session,
     mel: MelSpectrogram,
     vocabulary: Vec<Vec<u8>>,
     spelling: Spelling,
@@ -77,6 +86,7 @@ impl Transcriber {
         Ok(Self {
             encoder: runtime.load_shaped(encoder, true, &[("batch_size", 1)])?,
             decoder: runtime.load_shaped(decoder, true, &[("batch_size", 1)])?,
+            jury: runtime.load_shaped(decoder, true, &[("batch_size", TOGETHER as i64)])?,
             mel: MelSpectrogram::new(),
             spelling: Spelling::load(&vocabulary, merges)?,
             vocabulary,
@@ -194,7 +204,88 @@ impl Transcriber {
         Ok(plain.max(stopped))
     }
 
-    fn spell(&self, text: &str) -> Vec<u32> {
+    /// Like [`Self::score`] for many texts, given as tokens.
+    pub fn score_many(
+        &mut self,
+        heard: &Heard,
+        language: &str,
+        texts: &[&[u32]],
+    ) -> Result<Vec<f32>> {
+        let prompt = self.prompt(language)?;
+        let limit = LENGTHS[LENGTHS.len() - 1];
+        let mut scores = vec![f32::NEG_INFINITY; texts.len()];
+        let fitting: Vec<usize> = (0..texts.len())
+            .filter(|&i| prompt.len() + texts[i].len() < limit)
+            .collect();
+        for group in fitting.chunks(TOGETHER) {
+            if let [one] = group {
+                scores[*one] = self.score_words(heard, language, texts[*one], None)?.0;
+                continue;
+            }
+            let rows: Vec<Vec<u32>> = group
+                .iter()
+                .map(|&i| [&prompt[..], texts[i], &[END]].concat())
+                .collect();
+            for (&i, score) in group.iter().zip(self.judge(heard, &rows, prompt.len())?) {
+                scores[i] = score;
+            }
+        }
+        Ok(scores)
+    }
+
+    /// Scores of up to [`TOGETHER`] token rows, counted from `first`.
+    fn judge(&mut self, heard: &Heard, rows: &[Vec<u32>], first: usize) -> Result<Vec<f32>> {
+        let begun = Instant::now();
+        let length = length_for(rows.iter().map(Vec::len).max().unwrap_or(0))?;
+        let mut ids = vec![END as i64; TOGETHER * length];
+        for (slots, row) in ids.chunks_mut(length).zip(rows) {
+            for (slot, &token) in slots.iter_mut().zip(row) {
+                *slot = token as i64;
+            }
+        }
+        let [_, frames, size] = heard.state_shape;
+        let states = heard.states.repeat(TOGETHER);
+        let ids = TensorRef::from_array_view(([TOGETHER, length], &ids[..]))?;
+        let states = TensorRef::from_array_view(([TOGETHER, frames, size], &states[..]))?;
+        let options = ort::session::RunOptions::new()?
+            .with_outputs(ort::session::OutputSelector::no_default().with("logits"));
+        let inputs: Vec<(&str, SessionInputValue)> = vec![
+            ("input_ids", ids.into()),
+            ("encoder_hidden_states", states.into()),
+        ];
+        let outputs = self.jury.run_with_options(inputs, &options)?;
+        let (shape, logits) = outputs["logits"].try_extract_tensor::<f32>()?;
+        let width = shape[2] as usize;
+        let scores = rows
+            .par_iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let logits = &logits[i * length * width..];
+                let sum: f32 = (first..row.len())
+                    .map(|place| chance(logits, width, place, row[place]))
+                    .sum();
+                sum / (row.len() - first) as f32
+            })
+            .collect();
+        self.effort.looks += 1;
+        self.effort.looking += begun.elapsed();
+        Ok(scores)
+    }
+
+    /// Log probability of each token to open the text.
+    pub fn openings(&mut self, heard: &Heard, language: &str) -> Result<Vec<f32>> {
+        let prompt = self.prompt(language)?;
+        let mut row = self.predict_last(heard, &prompt)?;
+        row.truncate(END as usize + 1);
+        let peak = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let total = row.iter().map(|v| (v - peak).exp()).sum::<f32>().ln();
+        for value in &mut row {
+            *value = (*value - peak - total).max(UNTHINKABLE);
+        }
+        Ok(row)
+    }
+
+    pub fn spell(&self, text: &str) -> Vec<u32> {
         self.spelling.encode(&format!(" {}", text.trim()))
     }
 
@@ -219,12 +310,7 @@ impl Transcriber {
         let end = tokens.len();
         tokens.extend(stop);
         let (logits, width) = self.predict(heard, &tokens)?;
-        let chance = |place: usize, token: u32| {
-            let row = &logits[(place - 1) * width..][..END as usize + 1];
-            let peak = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            let total: f32 = row.iter().map(|v| (v - peak).exp()).sum();
-            (row[token as usize] - peak - total.ln()).max(-12.0)
-        };
+        let chance = |place, token| chance(&logits, width, place, token);
         let sum: f32 = (first..end).map(|i| chance(i, tokens[i])).sum();
         let count = (end - first) as f32;
         let plain = (sum + chance(end, END)) / (count + 1.0);
@@ -279,6 +365,14 @@ impl Transcriber {
         self.effort.looking += begun.elapsed();
         Ok((logits, width))
     }
+}
+
+/// Log probability of `token` at `place`, given everything before it.
+fn chance(logits: &[f32], width: usize, place: usize, token: u32) -> f32 {
+    let row = &logits[(place - 1) * width..][..END as usize + 1];
+    let peak = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let total: f32 = row.iter().map(|v| (v - peak).exp()).sum();
+    (row[token as usize] - peak - total.ln()).max(UNTHINKABLE)
 }
 
 fn length_for(tokens: usize) -> Result<usize> {
@@ -583,6 +677,58 @@ mod tests {
             pieces(" Don't stop, 24 hours"),
             [" Don", "'t", " stop", ",", " 24", " hours"]
         );
+    }
+
+    /// Needs the speech model: `LYRICAL_MODELS=folder cargo test -- --ignored`.
+    #[test]
+    #[ignore = "needs the speech model"]
+    fn judges_many_texts_like_single_ones() {
+        let folder = std::path::PathBuf::from(std::env::var_os("LYRICAL_MODELS").unwrap());
+        let runtime = Runtime::new(crate::models::Processor::Cpu).unwrap();
+        let decoder = folder.join("decoder.onnx");
+        let load = |batch: usize| {
+            runtime
+                .load_shaped(&decoder, false, &[("batch_size", batch as i64)])
+                .unwrap()
+        };
+        let mut transcriber = Transcriber {
+            // Unused here, and the largest download by far.
+            encoder: load(1),
+            decoder: load(1),
+            jury: load(TOGETHER),
+            mel: MelSpectrogram::new(),
+            vocabulary: Vec::new(),
+            spelling: Spelling {
+                ids: HashMap::new(),
+                ranks: HashMap::new(),
+            },
+            languages: LANGUAGES.split(' ').map(str::to_owned).collect(),
+            memory: Vec::new(),
+            effort: Effort::default(),
+        };
+        let mut seed = 1u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed >> 8
+        };
+        let heard = Heard {
+            states: (0..1500 * 1280)
+                .map(|_| (random() % 2000) as f32 / 1000.0 - 1.0)
+                .collect(),
+            state_shape: [1, 1500, 1280],
+        };
+        let texts: Vec<Vec<u32>> = (0..11)
+            .map(|i| (0..3 + i * 3).map(|_| random() % 50_000).collect())
+            .collect();
+        let views: Vec<&[u32]> = texts.iter().map(Vec::as_slice).collect();
+        let many = transcriber.score_many(&heard, "en", &views).unwrap();
+        let openings = transcriber.openings(&heard, "en").unwrap();
+        for (text, many) in views.iter().zip(many) {
+            let (one, _) = transcriber.score_words(&heard, "en", text, None).unwrap();
+            assert!((one - many).abs() < 0.02, "{one} alone, {many} together");
+            let most = openings[text[0] as usize] / (text.len() + 1) as f32;
+            assert!(one <= most + 0.02, "{one} above its limit {most}");
+        }
     }
 
     #[test]

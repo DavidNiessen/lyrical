@@ -22,7 +22,7 @@ use crate::error::{Error, Result};
 use crate::models::Runtime;
 use crate::models::align::{Aligner, Emissions, Span};
 use crate::models::separate::{self, Separator};
-use crate::models::transcribe::{Heard, Transcriber};
+use crate::models::transcribe::{Heard, TOGETHER, Transcriber};
 
 const RATE: u32 = 16_000;
 /// Above this the transcriber is rarely wrong.
@@ -31,6 +31,9 @@ const SURE: f32 = -0.45;
 const LOST: f32 = -0.95;
 /// Support from the audio that a doubtful text needs, in nats per token.
 const DOUBTFUL_GAIN: f32 = 1.3;
+
+/// How far the best line has to be ahead of every other line.
+const LEAD: f32 = 0.6;
 
 /// Files of the speech models.
 #[derive(Clone, Debug)]
@@ -488,6 +491,80 @@ impl Studio {
         Ok(sentences)
     }
 
+    /// Gain and score of the candidates, best first. Leaves out those that can
+    /// neither win nor come close enough to cast doubt on the winner.
+    fn rank(
+        &mut self,
+        phrase: &Phrase,
+        candidates: Vec<Candidate>,
+        ears: &mut Ears,
+    ) -> Result<Vec<(f32, f32, Candidate)>> {
+        struct Entry {
+            tokens: Vec<u32>,
+            prior: f32,
+            /// The gain if everything after the first token were certain.
+            most: f32,
+            candidate: Candidate,
+        }
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let texts: Vec<String> = candidates.iter().map(|c| join(&c.sentences)).collect();
+        let tokens: Vec<Vec<u32>> = texts.iter().map(|t| self.transcriber.spell(t)).collect();
+        let unknown: Vec<usize> = (0..texts.len())
+            .filter(|&i| !ears.priors.contains_key(&texts[i]))
+            .collect();
+        let views: Vec<&[u32]> = unknown.iter().map(|&i| tokens[i].as_slice()).collect();
+        let priors = self
+            .transcriber
+            .score_many(&ears.silence, &phrase.language, &views)?;
+        for (i, prior) in unknown.into_iter().zip(priors) {
+            ears.priors.insert(texts[i].clone(), prior);
+        }
+
+        let openings = self.transcriber.openings(&phrase.heard, &phrase.language)?;
+        let mut entries: Vec<Entry> = candidates
+            .into_iter()
+            .zip(tokens)
+            .zip(&texts)
+            .map(|((candidate, tokens), text)| {
+                let prior = ears.priors[text];
+                let opening = tokens.first().map_or(0.0, |&t| openings[t as usize]);
+                Entry {
+                    most: opening / (tokens.len() + 1) as f32 - prior,
+                    prior,
+                    tokens,
+                    candidate,
+                }
+            })
+            .collect();
+        entries.sort_by(|a, b| b.most.total_cmp(&a.most));
+
+        let total = entries.len();
+        let mut ranked: Vec<(f32, f32, Candidate)> = Vec::new();
+        let mut best = f32::NEG_INFINITY;
+        let mut rest = entries.into_iter().peekable();
+        while let Some(next) = rest.peek() {
+            // A little room, because the two looks never agree to the last digit.
+            if next.most + 0.05 < best - LEAD {
+                break;
+            }
+            let group: Vec<Entry> = rest.by_ref().take(TOGETHER).collect();
+            let views: Vec<&[u32]> = group.iter().map(|e| e.tokens.as_slice()).collect();
+            let scores = self
+                .transcriber
+                .score_many(&phrase.heard, &phrase.language, &views)?;
+            for (entry, score) in group.into_iter().zip(scores) {
+                let gain = score - entry.prior;
+                best = best.max(gain);
+                ranked.push((gain, score, entry.candidate));
+            }
+        }
+        tracing::trace!("looked at {} of {total} lines", ranked.len());
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        Ok(ranked)
+    }
+
     /// Decides which known line a barely audible phrase is. Picking from the
     /// song's own lines works long after open transcription has failed.
     fn recognize(
@@ -500,19 +577,12 @@ impl Studio {
         if known.pool().0.len() < 2 {
             return Ok(None);
         }
-        let mut ranked = Vec::new();
-        for candidate in known.lines(seconds) {
-            let (gain, score) = self.gain(phrase, &join(&candidate.sentences), ears)?;
-            ranked.push((gain, score, candidate));
-        }
-        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut ranked = self.rank(phrase, known.lines(seconds), ears)?;
         let Some((_, _, first)) = ranked.first() else {
             return Ok(None);
         };
-        for candidate in known.extensions(first.line, seconds) {
-            let (gain, score) = self.gain(phrase, &join(&candidate.sentences), ears)?;
-            ranked.push((gain, score, candidate));
-        }
+        let extensions = known.extensions(first.line, seconds);
+        ranked.extend(self.rank(phrase, extensions, ears)?);
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
         let (gain, score, best) = &ranked[0];
         let text = join(&best.sentences);
@@ -526,7 +596,7 @@ impl Studio {
             phrase.text
         );
         let needed = if known.probation { 1.9 } else { DOUBTFUL_GAIN };
-        let accepted = *gain > needed && *gain > runner_up + 0.6;
+        let accepted = *gain > needed && *gain > runner_up + LEAD;
         Ok(accepted.then(|| with_score(best.sentences.clone(), score.max(LOST))))
     }
 
