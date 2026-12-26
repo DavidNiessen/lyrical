@@ -1,0 +1,64 @@
+name: Something is broken
+description: The app, the stage screen or the website does not work as it should.
+labels: [bug]
+body:
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it go wrong?
+      options:
+        - Indexing the library
+        - Lyrics (missing, wrong words)
+        - Lyric timing (early, late, drifting)
+        - Background and colours
+        - Transitions between two tracks
+        - Finding out which track is playing
+        - Installing or updating
+        - Website or docs
+        - Somewhere else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen again?
+      placeholder: |
+        1. Index a folder with …
+        2. Play …
+        3. Mix into …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Lyrical version
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and graphics card
+      placeholder: Windows 11, RTX 3060
+  - type: input
+    id: dj
+    attributes:
+      label: DJ software or gear
+      placeholder: rekordbox 7 with a DDJ-FLX10
+  - type: textarea
+    id: track
+    attributes:
+      label: About the track
+      description: File type, length, original or remix, language of the vocals. Please don't attach copyrighted music.
+  - type: textarea
+    id: more
+    attributes:
+      label: Logs, screenshots, video
+      description: Remove file paths or anything else you'd rather keep private.
