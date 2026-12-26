@@ -140,12 +140,16 @@ const day = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'UTC
   }
 
   dt {
-    padding-right: 1.5rem;
     font-weight: 700;
   }
 
   dd {
+    margin: 0;
     color: var(--quiet);
+  }
+
+  dd code {
+    white-space: nowrap;
   }
 
   li {
