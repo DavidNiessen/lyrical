@@ -3,6 +3,7 @@
 
 pub mod audio;
 pub mod error;
+pub mod library;
 pub mod lyrics;
 pub mod models;
 pub mod recognize;
