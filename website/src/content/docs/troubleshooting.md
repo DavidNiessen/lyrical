@@ -18,7 +18,7 @@ order: 7
 
 ## A track is recognised but has no words
 
-- Its lyrics may not be written yet. Lyrical doesn't write while a set is running.
+- Its lyrics may not be written yet. The Library then says **Lyrics to come**, or **Lyrics not written** if writing is turned off. Lyrical doesn't write while a set is running.
 - Very chopped or unclear vocals are left without text. Lyrical shows nothing there rather than guesses.
 
 ## Writing the lyrics fails

@@ -26,7 +26,15 @@ The first time, Lyrical asks before it downloads the models that write the lyric
 
 ## Let it write
 
-On a fast graphics card, expect about 40 to 100 seconds for each track. That makes 1,000 tracks an 11 to 28 hour job, so start with the music for your next set. Without the graphics card it is much slower.
+On a fast graphics card, expect about 40 to 100 seconds for each track. That makes 1,000 tracks an 11 to 28 hour job, so start early. Without the graphics card it is much slower.
+
+Lyrical first learns how all your tracks sound, which is the quick part, and then writes the lyrics one track after the other. The line at the bottom shows how many tracks are done and about how long the rest takes. You can pause there, or close Lyrical and let it carry on the next time.
+
+Tracks still waiting for their turn say **Lyrics to come**, and the filter with the same name lists them all.
+
+### Get a track sooner
+
+Open the track and press **Write lyrics**. It moves to the front, even before tracks that Lyrical hasn't learned yet. Do this for the music of your next set.
 
 Lyrical stops writing while a set is running and leaves the computer to your show. **Wait during a set** under **Folders and lyrics** controls this.
 
