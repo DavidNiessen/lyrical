@@ -10,6 +10,24 @@ updates:
     groups:
       website:
         patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(app)"
+    groups:
+      app:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(app)"
+    groups:
+      rust:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
