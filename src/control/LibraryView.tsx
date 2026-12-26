@@ -263,8 +263,8 @@ function Settings({ overview, change, attempt, add }: ViewProps & { add: () => v
         <span>
           Compare with published lyrics
           <small>
-            Sends title and artist to lrclib.net. The text is only used where it matches what is sung in your
-            file.
+            Sends title and artist to lrclib.net, or the file name if the title tag is missing. The text is
+            only used where it matches what is sung in your file.
           </small>
         </span>
       </label>
