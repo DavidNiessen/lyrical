@@ -31,8 +31,7 @@ interface ApiRelease {
 const KINDS: { test: RegExp; platform: Platform['id']; label: string; note: string }[] = [
   { test: /setup\.exe$/i, platform: 'windows', label: 'Installer (.exe)', note: 'Right for most people' },
   { test: /\.msi$/i, platform: 'windows', label: 'MSI package', note: 'For managed computers' },
-  { test: /(aarch64|arm64).*\.dmg$/i, platform: 'macos', label: 'Apple silicon (.dmg)', note: 'M1 and newer' },
-  { test: /(x64|x86_64).*\.dmg$/i, platform: 'macos', label: 'Intel (.dmg)', note: 'Macs from before the M1' },
+  { test: /\.dmg$/i, platform: 'macos', label: 'Disk image (.dmg)', note: 'Apple silicon, macOS 14.6 or newer' },
   { test: /\.AppImage$/i, platform: 'linux', label: 'AppImage', note: 'Runs on most distributions' },
   { test: /\.deb$/i, platform: 'linux', label: 'Debian package (.deb)', note: 'For Debian and Ubuntu' },
 ];
@@ -58,7 +57,13 @@ export function describe(release: ApiRelease): Release {
 }
 
 /** The newest release, or null when nothing has been released yet. */
-export async function latestRelease(): Promise<Release | null> {
+export function latestRelease(): Promise<Release | null> {
+  return (cached ??= fetchLatest());
+}
+
+let cached: Promise<Release | null> | undefined;
+
+async function fetchLatest(): Promise<Release | null> {
   const token = process.env.GITHUB_TOKEN;
   const response = await fetch('https://api.github.com/repos/DavidNiessen/lyrical/releases?per_page=20', {
     headers: { accept: 'application/vnd.github+json', ...(token && { authorization: `Bearer ${token}` }) },

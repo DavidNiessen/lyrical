@@ -20,7 +20,6 @@ test('sorts the files Tauri builds by platform', () => {
     'Lyrical_0.2.0_amd64.AppImage',
     'Lyrical_0.2.0_amd64.deb',
     'Lyrical_0.2.0_x64-setup.exe',
-    'Lyrical_0.2.0_x64.dmg',
     'Lyrical_0.2.0_x64_en-US.msi',
     'SHA256SUMS.txt',
   ]);
@@ -30,7 +29,7 @@ test('sorts the files Tauri builds by platform', () => {
     platforms.map((p) => [p.name, p.files.map((f) => f.label)]),
     [
       ['Windows', ['Installer (.exe)', 'MSI package']],
-      ['macOS', ['Apple silicon (.dmg)', 'Intel (.dmg)']],
+      ['macOS', ['Disk image (.dmg)']],
       ['Linux', ['AppImage', 'Debian package (.deb)']],
     ],
   );
