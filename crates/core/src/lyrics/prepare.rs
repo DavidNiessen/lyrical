@@ -81,7 +81,7 @@ struct Phrase {
 }
 
 /// Search for published lyrics, called with nothing but a wish to know.
-pub type Lookup<'a> = dyn FnMut() -> Vec<Published> + 'a;
+pub type Lookup<'a> = dyn FnMut() -> Vec<Published> + Send + 'a;
 
 impl Studio {
     pub fn open(runtime: &Runtime, files: &ModelFiles) -> Result<Self> {
@@ -119,112 +119,131 @@ impl Studio {
         let ranges = loudness.phrases(28.0);
         let steps = ranges.len().max(1) as f32;
         let begun = Instant::now();
-        let mut phrases = Vec::new();
-        for (i, range) in ranges.into_iter().enumerate() {
-            if !progress(i as f32 / steps * 0.8) {
-                return Err(Error::Cancelled);
-            }
-            phrases.extend(self.hear(vocals, range)?);
-        }
-        let Some(language) = main_language(&phrases) else {
-            return Ok(Lyrics::default());
-        };
-        for phrase in &mut phrases {
-            // One odd phrase in another language is usually a mistake.
-            if phrase.language != language && phrase.confidence < SURE {
-                let again = self.transcriber.transcribe(&phrase.heard, &language)?;
-                if again.confidence > phrase.confidence - 0.25 {
-                    phrase.text = again.text;
-                    phrase.confidence = again.confidence;
-                    phrase.language = language.clone();
+        self.transcriber.forget();
+        std::thread::scope(|scope| {
+            let mut lookup = Some(lookup);
+            let mut search = None;
+            let mut phrases = Vec::new();
+            for (i, range) in ranges.into_iter().enumerate() {
+                if !progress(i as f32 / steps * 0.8) {
+                    return Err(Error::Cancelled);
+                }
+                phrases.extend(self.hear(vocals, range)?);
+                // Once there are words, look for them while hearing the rest.
+                let clear = |p: &Phrase| p.confidence > LOST && !is_noise(&p.text);
+                if phrases.last().is_some_and(clear)
+                    && let Some(lookup) = lookup.take()
+                {
+                    search = Some(scope.spawn(lookup));
                 }
             }
-        }
-        phrases.retain(|p| p.confidence > LOST - 0.35 && !is_noise(&p.text));
+            let Some(language) = main_language(&phrases) else {
+                return Ok(Lyrics::default());
+            };
+            for phrase in &mut phrases {
+                // One odd phrase in another language is usually a mistake.
+                if phrase.language != language && phrase.confidence < SURE {
+                    let again = self.transcriber.transcribe(&phrase.heard, &language)?;
+                    if again.confidence > phrase.confidence - 0.25 {
+                        phrase.text = again.text;
+                        phrase.confidence = again.confidence;
+                        phrase.language = language.clone();
+                    }
+                }
+            }
+            phrases.retain(|p| p.confidence > LOST - 0.35 && !is_noise(&p.text));
 
-        tracing::debug!(
-            "{} phrases heard after {:.1?}",
-            phrases.len(),
-            begun.elapsed()
-        );
-        let found = lookup();
-        tracing::debug!("{} texts found after {:.1?}", found.len(), begun.elapsed());
-        let Choice {
-            mut reference,
-            lines: published,
-            probation,
-        } = choose(&phrases, found);
-        let known = Known::new(&phrases, published, probation);
-        let mut ears = Ears {
-            silence: self.transcriber.listen(&[0.0; RATE as usize])?,
-            priors: HashMap::new(),
-        };
-        let mut lines = Vec::new();
-        for (number, phrase) in phrases.iter().enumerate() {
-            if !progress(0.8 + 0.2 * number as f32 / phrases.len() as f32) {
-                return Err(Error::Cancelled);
-            }
-            let emissions = self.listen(vocals, &phrase.range)?;
-            let sentences = self.rewrite(phrase, number, &known, &emissions)?;
-            if !self.is_doubtful(&emissions, &sentences) {
-                lines.extend(self.time(&loudness, phrase, &emissions, sentences));
-                continue;
-            }
-            // Short pieces are easier to match against single lines.
-            let length = phrase.range.end - phrase.range.start;
-            let pieces = if length > 9.0 {
-                loudness.within(&phrase.range, 7.0)
-            } else {
-                Vec::new()
+            tracing::debug!(
+                "{} phrases heard after {:.1?}",
+                phrases.len(),
+                begun.elapsed()
+            );
+            let found = match search {
+                Some(search) => search.join().unwrap_or_default(),
+                None => lookup.map(|lookup| lookup()).unwrap_or_default(),
             };
-            let mut found = Vec::new();
-            for range in pieces {
-                let Some(piece) = self.hear(vocals, range)? else {
+            tracing::debug!("{} texts found after {:.1?}", found.len(), begun.elapsed());
+            let Choice {
+                mut reference,
+                lines: published,
+                probation,
+            } = choose(&phrases, found);
+            let known = Known::new(&phrases, published, probation);
+            let mut ears = Ears {
+                silence: self.transcriber.listen(&[0.0; RATE as usize])?,
+                priors: HashMap::new(),
+            };
+            let mut lines = Vec::new();
+            for (number, phrase) in phrases.iter().enumerate() {
+                if !progress(0.8 + 0.2 * number as f32 / phrases.len() as f32) {
+                    return Err(Error::Cancelled);
+                }
+                let emissions = self.listen(vocals, &phrase.range)?;
+                let sentences = self.rewrite(phrase, number, &known, &emissions)?;
+                if !self.is_doubtful(&emissions, &sentences) {
+                    lines.extend(self.time(&loudness, phrase, &emissions, sentences));
                     continue;
+                }
+                // Short pieces are easier to match against single lines.
+                let length = phrase.range.end - phrase.range.start;
+                let pieces = if length > 9.0 {
+                    loudness.within(&phrase.range, 7.0)
+                } else {
+                    Vec::new()
                 };
-                if let Some(better) = self.recognize(&piece, &known, &mut ears)? {
-                    let emissions = self.listen(vocals, &piece.range)?;
-                    found.extend(self.time(&loudness, &piece, &emissions, better));
+                let mut found = Vec::new();
+                for range in pieces {
+                    let Some(piece) = self.hear(vocals, range)? else {
+                        continue;
+                    };
+                    if let Some(better) = self.recognize(&piece, &known, &mut ears)? {
+                        let emissions = self.listen(vocals, &piece.range)?;
+                        found.extend(self.time(&loudness, &piece, &emissions, better));
+                    }
+                }
+                if !found.is_empty() {
+                    lines.extend(found);
+                    continue;
+                }
+                let better = if length > 9.0 {
+                    None
+                } else {
+                    self.recognize(phrase, &known, &mut ears)?
+                };
+                let sentences = match better {
+                    Some(better) => better,
+                    None => self.question(phrase, sentences, &mut ears)?,
+                };
+                lines.extend(self.time(&loudness, phrase, &emissions, sentences));
+            }
+            tracing::debug!(
+                "decided after {:.1?}, {:?}",
+                begun.elapsed(),
+                self.transcriber.effort()
+            );
+            if probation {
+                let proofs = lines
+                    .iter()
+                    .filter(|l: &&Line| l.origin == Origin::Published)
+                    .count();
+                tracing::debug!("{proofs} lines speak for the unconfirmed text");
+                if proofs < 3 {
+                    lines.retain(|l| l.origin != Origin::Published);
+                    reference = None;
                 }
             }
-            if !found.is_empty() {
-                lines.extend(found);
-                continue;
+            match &reference {
+                None => doubt(&mut lines),
+                Some(text) if text.coverage >= 0.6 => distrust(&mut lines),
+                Some(_) => {}
             }
-            let better = if length > 9.0 {
-                None
-            } else {
-                self.recognize(phrase, &known, &mut ears)?
-            };
-            let sentences = match better {
-                Some(better) => better,
-                None => self.question(phrase, sentences, &mut ears)?,
-            };
-            lines.extend(self.time(&loudness, phrase, &emissions, sentences));
-        }
-        tracing::debug!("decided after {:.1?}", begun.elapsed());
-        if probation {
-            let proofs = lines
-                .iter()
-                .filter(|l: &&Line| l.origin == Origin::Published)
-                .count();
-            tracing::debug!("{proofs} lines speak for the unconfirmed text");
-            if proofs < 3 {
-                lines.retain(|l| l.origin != Origin::Published);
-                reference = None;
-            }
-        }
-        match &reference {
-            None => doubt(&mut lines),
-            Some(text) if text.coverage >= 0.6 => distrust(&mut lines),
-            Some(_) => {}
-        }
-        lines.sort_by(|a, b| a.start().total_cmp(&b.start()));
-        settle(&mut lines);
-        Ok(Lyrics {
-            language: Some(language),
-            reference,
-            lines,
+            lines.sort_by(|a, b| a.start().total_cmp(&b.start()));
+            settle(&mut lines);
+            Ok(Lyrics {
+                language: Some(language),
+                reference,
+                lines,
+            })
         })
     }
 
@@ -414,11 +433,7 @@ impl Studio {
     /// Mean log probability of a text, whatever punctuation the model expects.
     fn score(&mut self, heard: &Heard, language: &str, text: &str) -> Result<f32> {
         let plain = text.trim_start_matches(['\'', '’']);
-        let mut best = f32::NEG_INFINITY;
-        for variant in [plain.to_owned(), format!("{plain}.")] {
-            best = best.max(self.transcriber.score(heard, language, &variant)?);
-        }
-        Ok(best)
+        self.transcriber.score_sentence(heard, language, plain)
     }
 
     /// True when the second model cannot find the words in the audio.

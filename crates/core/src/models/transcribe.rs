@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use ort::session::{Session, SessionInputValue};
 use ort::value::TensorRef;
@@ -27,15 +28,14 @@ const START: u32 = 50_258;
 const FIRST_LANGUAGE: u32 = 50_259;
 const LAST_LANGUAGE: u32 = 50_358;
 const TRANSCRIBE: u32 = 50_360;
-const NO_SPEECH: u32 = 50_363;
 const NO_TIMESTAMPS: u32 = 50_364;
+const SPACE: usize = 220;
 
 #[derive(Clone, Debug)]
 pub struct Transcript {
     pub text: String,
     /// Mean log probability per token.
     pub confidence: f32,
-    pub no_speech: f32,
 }
 
 pub struct Heard {
@@ -51,6 +51,18 @@ pub struct Transcriber {
     vocabulary: Vec<Vec<u8>>,
     spelling: Spelling,
     languages: Vec<String>,
+    /// What was written about this track so far.
+    memory: Vec<Vec<u32>>,
+    effort: Effort,
+}
+
+/// Where the time went, for the log.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Effort {
+    pub listens: u32,
+    pub listening: Duration,
+    pub looks: u32,
+    pub looking: Duration,
 }
 
 impl Transcriber {
@@ -69,19 +81,30 @@ impl Transcriber {
             spelling: Spelling::load(&vocabulary, merges)?,
             vocabulary,
             languages: LANGUAGES.split(' ').map(str::to_owned).collect(),
+            memory: Vec::new(),
+            effort: Effort::default(),
         })
     }
 
     /// Encodes up to 30 seconds of audio at [`RATE`].
     pub fn listen(&mut self, samples: &[f32]) -> Result<Heard> {
+        let begun = Instant::now();
         let features = self.mel.compute(samples);
         let tensor = TensorRef::from_array_view(([1usize, MELS, FRAMES], &features[..]))?;
         let outputs = self.encoder.run(ort::inputs![tensor])?;
         let (shape, states) = outputs[0].try_extract_tensor::<f32>()?;
-        Ok(Heard {
+        let heard = Heard {
             states: states.to_vec(),
             state_shape: [shape[0] as usize, shape[1] as usize, shape[2] as usize],
-        })
+        };
+        self.effort.listens += 1;
+        self.effort.listening += begun.elapsed();
+        Ok(heard)
+    }
+
+    /// The work since the last [`Self::forget`].
+    pub fn effort(&self) -> Effort {
+        self.effort
     }
 
     /// Probability of each language, most likely first.
@@ -95,40 +118,41 @@ impl Transcriber {
         Ok(named)
     }
 
+    /// Starts with a new track, whose words have nothing to do with the last.
+    pub fn forget(&mut self) {
+        self.memory.clear();
+        self.effort = Effort::default();
+    }
+
     pub fn transcribe(&mut self, heard: &Heard, language: &str) -> Result<Transcript> {
         let prompt = self.prompt(language)?;
         let mut tokens = prompt.to_vec();
         let mut sum = 0.0;
-        let mut no_speech = 0.0;
         let limit = *LENGTHS.last().expect("not empty");
-        while tokens.len() < limit {
-            if tokens.len() == prompt.len() {
-                let mut first = self.predict_last(heard, &tokens[..1])?;
-                softmax(&mut first);
-                no_speech = first[NO_SPEECH as usize];
-            }
-            let mut logits = self.predict_last(heard, &tokens)?;
-            // Only text and the end mark may follow.
-            for value in &mut logits[END as usize + 1..] {
-                *value = f32::NEG_INFINITY;
-            }
-            if tokens.len() == prompt.len() {
-                logits[END as usize] = f32::NEG_INFINITY;
-                logits[220] = f32::NEG_INFINITY;
-            }
-            softmax(&mut logits);
-            let (best, &chance) = logits
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1.total_cmp(b.1))
-                .expect("vocabulary is not empty");
-            sum += chance.max(1e-9).ln();
-            if best as u32 == END {
-                break;
-            }
-            tokens.push(best as u32);
-            if is_stuck(&tokens[prompt.len()..]) {
-                break;
+        'text: while tokens.len() < limit {
+            // Songs repeat themselves. Guessed words fill the padding, so
+            // checking them is free, and only those the model would have
+            // written anyway are kept.
+            let room = length_for(tokens.len())? - tokens.len();
+            let draft = guess(&self.memory, &tokens[prompt.len()..], room);
+            let from = tokens.len() - 1;
+            let mut input = tokens.clone();
+            input.extend(&draft);
+            let (logits, width) = self.predict(heard, &input)?;
+            for step in 0..=draft.len() {
+                let row = &logits[(from + step) * width..][..width];
+                let (best, chance) = next_word(row, tokens.len() == prompt.len());
+                sum += chance.max(1e-9).ln();
+                if best == END {
+                    break 'text;
+                }
+                tokens.push(best);
+                if is_stuck(&tokens[prompt.len()..]) || tokens.len() >= limit {
+                    break 'text;
+                }
+                if draft.get(step) != Some(&best) {
+                    break;
+                }
             }
         }
         let words = &tokens[prompt.len()..];
@@ -136,32 +160,78 @@ impl Transcriber {
             .iter()
             .flat_map(|&t| self.vocabulary[t as usize].iter().copied())
             .collect();
-        Ok(Transcript {
+        let transcript = Transcript {
             text: String::from_utf8_lossy(&bytes).trim().to_owned(),
             confidence: sum / (words.len() + 1) as f32,
-            no_speech,
-        })
+        };
+        if !words.is_empty() {
+            self.memory.push(words.to_vec());
+        }
+        Ok(transcript)
     }
 
     /// Mean log probability of `text` given the audio. Comparable with
     /// [`Transcript::confidence`], so a known line can be put to the test.
     pub fn score(&mut self, heard: &Heard, language: &str, text: &str) -> Result<f32> {
+        let words = self.spell(text);
+        Ok(self.score_words(heard, language, &words, None)?.0)
+    }
+
+    /// Like [`Self::score`], with or without a full stop at the end, whichever
+    /// the model expects.
+    pub fn score_sentence(&mut self, heard: &Heard, language: &str, text: &str) -> Result<f32> {
+        let words = self.spell(text);
+        let stopped = self.spell(&format!("{}.", text.trim()));
+        // Usually the stop is one more token, and one look answers both.
+        if let Some((&stop, before)) = stopped.split_last()
+            && before == words
+        {
+            let (plain, stopped) = self.score_words(heard, language, &words, Some(stop))?;
+            return Ok(plain.max(stopped));
+        }
+        let (plain, _) = self.score_words(heard, language, &words, None)?;
+        let (stopped, _) = self.score_words(heard, language, &stopped, None)?;
+        Ok(plain.max(stopped))
+    }
+
+    fn spell(&self, text: &str) -> Vec<u32> {
+        self.spelling.encode(&format!(" {}", text.trim()))
+    }
+
+    /// Scores of `words` as they are and with `stop` behind them.
+    fn score_words(
+        &mut self,
+        heard: &Heard,
+        language: &str,
+        words: &[u32],
+        stop: Option<u32>,
+    ) -> Result<(f32, f32)> {
+        const NEVER: f32 = f32::NEG_INFINITY;
         let mut tokens = self.prompt(language)?.to_vec();
         let first = tokens.len();
-        tokens.extend(self.spelling.encode(&format!(" {}", text.trim())));
-        tokens.push(END);
-        if tokens.len() > LENGTHS[LENGTHS.len() - 1] {
-            return Ok(f32::NEG_INFINITY);
+        tokens.extend(words);
+        let limit = LENGTHS[LENGTHS.len() - 1];
+        // The end mark needs a place too.
+        if tokens.len() + 1 > limit {
+            return Ok((NEVER, NEVER));
         }
+        let stop = stop.filter(|_| tokens.len() + 2 <= limit);
+        let end = tokens.len();
+        tokens.extend(stop);
         let (logits, width) = self.predict(heard, &tokens)?;
-        let mut sum = 0.0;
-        for (i, &token) in tokens.iter().enumerate().skip(first) {
-            let row = &logits[(i - 1) * width..][..END as usize + 1];
+        let chance = |place: usize, token: u32| {
+            let row = &logits[(place - 1) * width..][..END as usize + 1];
             let peak = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
             let total: f32 = row.iter().map(|v| (v - peak).exp()).sum();
-            sum += (row[token as usize] - peak - total.ln()).max(-12.0);
-        }
-        Ok(sum / (tokens.len() - first) as f32)
+            (row[token as usize] - peak - total.ln()).max(-12.0)
+        };
+        let sum: f32 = (first..end).map(|i| chance(i, tokens[i])).sum();
+        let count = (end - first) as f32;
+        let plain = (sum + chance(end, END)) / (count + 1.0);
+        let stopped = stop.map_or(NEVER, |stop| {
+            (sum + chance(end, stop) + chance(end + 1, END)) / (count + 2.0)
+        });
+        Ok((plain, stopped))
     }
 
     fn prompt(&self, language: &str) -> Result<[u32; 4]> {
@@ -186,10 +256,8 @@ impl Transcriber {
 
     /// Scores for the token after each prefix of `tokens`, and their row width.
     fn predict(&mut self, heard: &Heard, tokens: &[u32]) -> Result<(Vec<f32>, usize)> {
-        let length = *LENGTHS
-            .iter()
-            .find(|&&l| l >= tokens.len())
-            .ok_or_else(|| Error::Model("transcript too long".into()))?;
+        let begun = Instant::now();
+        let length = length_for(tokens.len())?;
         // The decoder never looks ahead, so padding behind the text is harmless.
         let mut ids = vec![END as i64; length];
         for (slot, &token) in ids.iter_mut().zip(tokens) {
@@ -206,8 +274,59 @@ impl Transcriber {
         let outputs = self.decoder.run_with_options(inputs, &options)?;
         let (shape, logits) = outputs["logits"].try_extract_tensor::<f32>()?;
         let width = shape[2] as usize;
-        Ok((logits[..tokens.len() * width].to_vec(), width))
+        let logits = logits[..tokens.len() * width].to_vec();
+        self.effort.looks += 1;
+        self.effort.looking += begun.elapsed();
+        Ok((logits, width))
     }
+}
+
+fn length_for(tokens: usize) -> Result<usize> {
+    LENGTHS
+        .into_iter()
+        .find(|&length| length >= tokens)
+        .ok_or_else(|| Error::Model("transcript too long".into()))
+}
+
+/// The most likely next token of a transcript and its probability.
+fn next_word(logits: &[f32], first: bool) -> (u32, f32) {
+    // Only text and the end mark may follow.
+    let mut logits = logits[..=END as usize].to_vec();
+    if first {
+        logits[END as usize] = f32::NEG_INFINITY;
+        logits[SPACE] = f32::NEG_INFINITY;
+    }
+    softmax(&mut logits);
+    let (best, &chance) = logits
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .expect("vocabulary is not empty");
+    (best as u32, chance)
+}
+
+/// Guesses how a transcript goes on: like it did the last time these words
+/// came up. At the start that is the last transcript, because a phrase that
+/// is hard to hear is tried several times.
+fn guess(memory: &[Vec<u32>], text: &[u32], room: usize) -> Vec<u32> {
+    let follow = |words: &[u32]| words.iter().copied().take(room).collect::<Vec<_>>();
+    if text.is_empty() {
+        return memory.last().map(|words| follow(words)).unwrap_or_default();
+    }
+    for known in (1..=text.len().min(4)).rev() {
+        let end = &text[text.len() - known..];
+        let earlier =
+            std::iter::once(&text[..text.len() - 1]).chain(memory.iter().rev().map(Vec::as_slice));
+        for words in earlier {
+            let place = words.windows(known).rposition(|w| w == end);
+            if let Some(place) = place
+                && place + known < words.len()
+            {
+                return follow(&words[place + known..]);
+            }
+        }
+    }
+    Vec::new()
 }
 
 /// Splits text into the model's tokens (byte pair encoding).
@@ -464,6 +583,20 @@ mod tests {
             pieces(" Don't stop, 24 hours"),
             [" Don", "'t", " stop", ",", " 24", " hours"]
         );
+    }
+
+    #[test]
+    fn guesses_from_earlier_words() {
+        let memory = [vec![1, 2, 3, 4, 5], vec![7, 3, 9]];
+        // The longest match counts, then the latest.
+        assert_eq!(guess(&memory, &[8, 2, 3], 9), [4, 5]);
+        assert_eq!(guess(&memory, &[8, 3], 9), [9]);
+        assert_eq!(guess(&memory, &[1, 2], 2), [3, 4]);
+        assert_eq!(guess(&memory, &[], 2), [7, 3]);
+        assert!(guess(&memory, &[6], 9).is_empty());
+        assert!(guess(&[], &[], 9).is_empty());
+        // A chorus inside the same phrase.
+        assert_eq!(guess(&[], &[1, 2, 3, 1], 9), [2, 3]);
     }
 
     #[test]
