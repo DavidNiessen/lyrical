@@ -1,0 +1,27 @@
+[package]
+name = "lyrical-core"
+description = "Indexing, recognition and lyrics for Lyrical"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cpal = "0.18.2"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+lofty = "0.26.0"
+ort = { version = "=2.0.0-rc.15", features = ["webgpu"] }
+parking_lot = "0.12.5"
+rayon = "1.12.0"
+realfft = "3.5.1"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "adpcm", "alac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+thiserror = "2.0.24"
+tracing = "0.1.45"
+unicode-normalization = "0.1.26"
+ureq = { version = "3.6.0", features = ["json"] }
+walkdir = "3.1.1"
