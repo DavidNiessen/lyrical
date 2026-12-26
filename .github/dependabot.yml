@@ -10,6 +10,13 @@ updates:
     groups:
       website:
         patterns: ["*"]
+    ignore:
+      # @astrojs/check, which runs the type check, supports TypeScript 5 and 6.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # Has to match the Node.js version in website/.node-version.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /
     schedule:
