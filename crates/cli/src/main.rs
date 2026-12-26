@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
-mod hear;
+mod lyrics;
 mod rehearse;
 
 #[derive(Parser)]
@@ -16,16 +16,21 @@ struct Arguments {
 enum Command {
     /// Mix random library tracks and measure how well the recognizer follows.
     Rehearse(rehearse::Options),
-    /// Print what the speech models hear in single tracks.
-    Hear(hear::Options),
+    /// Prepare and print the lyrics of single files.
+    Lyrics(lyrics::Options),
 }
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 
 fn main() -> Outcome {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_env("LYRICAL_LOG"))
+        .with_writer(std::io::stderr)
+        .without_time()
+        .init();
     match Arguments::parse().command {
         Command::Rehearse(options) => rehearse::run(options),
-        Command::Hear(options) => hear::run(options),
+        Command::Lyrics(options) => lyrics::run(options),
     }
 }
 

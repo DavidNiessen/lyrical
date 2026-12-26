@@ -94,9 +94,15 @@ impl Aligner {
         })
     }
 
-    /// Finds when each word is sung. `None` for words without known letters.
-    pub fn align(&self, emissions: &Emissions, words: &[String]) -> Vec<Option<Span>> {
-        // Letters of all words, with a space between them.
+    /// Log likelihood of a text, comparable between texts for the same audio.
+    /// Unlike a transcriber this model knows sounds only, not plausible phrases.
+    pub fn likelihood(&self, emissions: &Emissions, words: &[String]) -> f32 {
+        let targets = self.targets(words);
+        viterbi(emissions, &targets, self.space).map_or(f32::NEG_INFINITY, |(_, score)| score)
+    }
+
+    /// Letters of all words, with a space between them.
+    fn targets(&self, words: &[String]) -> Vec<(usize, usize)> {
         let mut targets: Vec<(usize, usize)> = Vec::new();
         for (number, word) in words.iter().enumerate() {
             let ids: Vec<usize> = word
@@ -113,8 +119,14 @@ impl Aligner {
             }
             targets.extend(ids.into_iter().map(|id| (id, number)));
         }
+        targets
+    }
+
+    /// Finds when each word is sung. `None` for words without known letters.
+    pub fn align(&self, emissions: &Emissions, words: &[String]) -> Vec<Option<Span>> {
+        let targets = self.targets(words);
         let mut spans = vec![None; words.len()];
-        let Some(path) = viterbi(emissions, &targets, self.space) else {
+        let Some((path, _)) = viterbi(emissions, &targets, self.space) else {
             return spans;
         };
         let mut scores: Vec<(f32, u32)> = vec![(0.0, 0); words.len()];
@@ -132,7 +144,11 @@ impl Aligner {
                 confidence: 0.0,
             });
             span.end = end;
-            let chance = emissions.values[frame * emissions.width + id].exp();
+            // How sure the model is of this letter once it hears one at all.
+            // Effects on a voice make it favor silence without confusing it.
+            let row = &emissions.values[frame * emissions.width..][..emissions.width];
+            let sound = (1.0 - row[BLANK].exp()).max(1e-6);
+            let chance = (row[id].exp() / sound).min(1.0);
             scores[word].0 += chance;
             scores[word].1 += 1;
         }
@@ -150,7 +166,7 @@ fn viterbi(
     emissions: &Emissions,
     targets: &[(usize, usize)],
     space: usize,
-) -> Option<Vec<Option<usize>>> {
+) -> Option<(Vec<Option<usize>>, f32)> {
     let states = targets.len() * 2 + 1;
     let frames = emissions.frames;
     if targets.is_empty() || frames < targets.len() {
@@ -203,10 +219,11 @@ fn viterbi(
     if best[state] == f32::NEG_INFINITY {
         return None;
     }
+    let score = best[state];
     let mut path = vec![None; frames];
     for frame in (0..frames).rev() {
         path[frame] = (state % 2 == 1).then_some(state / 2);
         state -= from[frame * states + state] as usize;
     }
-    Some(path)
+    Some((path, score))
 }

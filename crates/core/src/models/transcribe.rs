@@ -49,6 +49,7 @@ pub struct Transcriber {
     decoder: Session,
     mel: MelSpectrogram,
     vocabulary: Vec<Vec<u8>>,
+    spelling: Spelling,
     languages: Vec<String>,
 }
 
@@ -58,12 +59,15 @@ impl Transcriber {
         encoder: &Path,
         decoder: &Path,
         vocabulary: &Path,
+        merges: &Path,
     ) -> Result<Self> {
+        let vocabulary = read_vocabulary(vocabulary)?;
         Ok(Self {
             encoder: runtime.load_shaped(encoder, true, &[("batch_size", 1)])?,
             decoder: runtime.load_shaped(decoder, true, &[("batch_size", 1)])?,
             mel: MelSpectrogram::new(),
-            vocabulary: read_vocabulary(vocabulary)?,
+            spelling: Spelling::load(&vocabulary, merges)?,
+            vocabulary,
             languages: LANGUAGES.split(' ').map(str::to_owned).collect(),
         })
     }
@@ -82,7 +86,7 @@ impl Transcriber {
 
     /// Probability of each language, most likely first.
     pub fn languages(&mut self, heard: &Heard) -> Result<Vec<(String, f32)>> {
-        let logits = self.predict(heard, &[START])?;
+        let logits = self.predict_last(heard, &[START])?;
         let range = FIRST_LANGUAGE as usize..=LAST_LANGUAGE as usize;
         let mut scores = logits[range].to_vec();
         softmax(&mut scores);
@@ -92,28 +96,18 @@ impl Transcriber {
     }
 
     pub fn transcribe(&mut self, heard: &Heard, language: &str) -> Result<Transcript> {
-        let position = self
-            .languages
-            .iter()
-            .position(|l| l == language)
-            .ok_or_else(|| Error::Model(format!("unknown language {language}")))?;
-        let prompt = [
-            START,
-            FIRST_LANGUAGE + position as u32,
-            TRANSCRIBE,
-            NO_TIMESTAMPS,
-        ];
+        let prompt = self.prompt(language)?;
         let mut tokens = prompt.to_vec();
         let mut sum = 0.0;
         let mut no_speech = 0.0;
         let limit = *LENGTHS.last().expect("not empty");
         while tokens.len() < limit {
             if tokens.len() == prompt.len() {
-                let mut first = self.predict(heard, &tokens[..1])?;
+                let mut first = self.predict_last(heard, &tokens[..1])?;
                 softmax(&mut first);
                 no_speech = first[NO_SPEECH as usize];
             }
-            let mut logits = self.predict(heard, &tokens)?;
+            let mut logits = self.predict_last(heard, &tokens)?;
             // Only text and the end mark may follow.
             for value in &mut logits[END as usize + 1..] {
                 *value = f32::NEG_INFINITY;
@@ -149,8 +143,49 @@ impl Transcriber {
         })
     }
 
+    /// Mean log probability of `text` given the audio. Comparable with
+    /// [`Transcript::confidence`], so a known line can be put to the test.
+    pub fn score(&mut self, heard: &Heard, language: &str, text: &str) -> Result<f32> {
+        let mut tokens = self.prompt(language)?.to_vec();
+        let first = tokens.len();
+        tokens.extend(self.spelling.encode(&format!(" {}", text.trim())));
+        tokens.push(END);
+        if tokens.len() > LENGTHS[LENGTHS.len() - 1] {
+            return Ok(f32::NEG_INFINITY);
+        }
+        let (logits, width) = self.predict(heard, &tokens)?;
+        let mut sum = 0.0;
+        for (i, &token) in tokens.iter().enumerate().skip(first) {
+            let row = &logits[(i - 1) * width..][..END as usize + 1];
+            let peak = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let total: f32 = row.iter().map(|v| (v - peak).exp()).sum();
+            sum += (row[token as usize] - peak - total.ln()).max(-12.0);
+        }
+        Ok(sum / (tokens.len() - first) as f32)
+    }
+
+    fn prompt(&self, language: &str) -> Result<[u32; 4]> {
+        let position = self
+            .languages
+            .iter()
+            .position(|l| l == language)
+            .ok_or_else(|| Error::Model(format!("unknown language {language}")))?;
+        Ok([
+            START,
+            FIRST_LANGUAGE + position as u32,
+            TRANSCRIBE,
+            NO_TIMESTAMPS,
+        ])
+    }
+
     /// Scores for the token after `tokens`.
-    fn predict(&mut self, heard: &Heard, tokens: &[u32]) -> Result<Vec<f32>> {
+    fn predict_last(&mut self, heard: &Heard, tokens: &[u32]) -> Result<Vec<f32>> {
+        let (logits, width) = self.predict(heard, tokens)?;
+        Ok(logits[(tokens.len() - 1) * width..].to_vec())
+    }
+
+    /// Scores for the token after each prefix of `tokens`, and their row width.
+    fn predict(&mut self, heard: &Heard, tokens: &[u32]) -> Result<(Vec<f32>, usize)> {
         let length = *LENGTHS
             .iter()
             .find(|&&l| l >= tokens.len())
@@ -171,8 +206,96 @@ impl Transcriber {
         let outputs = self.decoder.run_with_options(inputs, &options)?;
         let (shape, logits) = outputs["logits"].try_extract_tensor::<f32>()?;
         let width = shape[2] as usize;
-        Ok(logits[(tokens.len() - 1) * width..tokens.len() * width].to_vec())
+        Ok((logits[..tokens.len() * width].to_vec(), width))
     }
+}
+
+/// Splits text into the model's tokens (byte pair encoding).
+struct Spelling {
+    ids: HashMap<Vec<u8>, u32>,
+    ranks: HashMap<(Vec<u8>, Vec<u8>), usize>,
+}
+
+impl Spelling {
+    fn load(vocabulary: &[Vec<u8>], merges: &Path) -> Result<Self> {
+        let bytes = byte_spelling();
+        let decode = |text: &str| -> Vec<u8> {
+            text.chars()
+                .filter_map(|c| bytes.get(&c).copied())
+                .collect()
+        };
+        let ranks = std::fs::read_to_string(merges)?
+            .lines()
+            .filter(|line| !line.starts_with("#version"))
+            .filter_map(|line| line.split_once(' '))
+            .enumerate()
+            .map(|(rank, (a, b))| ((decode(a), decode(b)), rank))
+            .collect();
+        let ids = vocabulary
+            .iter()
+            .enumerate()
+            .take(END as usize)
+            .map(|(id, text)| (text.clone(), id as u32))
+            .collect();
+        Ok(Self { ids, ranks })
+    }
+
+    fn encode(&self, text: &str) -> Vec<u32> {
+        let mut out = Vec::new();
+        for piece in pieces(text) {
+            let mut parts: Vec<Vec<u8>> = piece.bytes().map(|b| vec![b]).collect();
+            loop {
+                let best = parts
+                    .windows(2)
+                    .enumerate()
+                    .filter_map(|(i, pair)| {
+                        let rank = self.ranks.get(&(pair[0].clone(), pair[1].clone()))?;
+                        Some((*rank, i))
+                    })
+                    .min();
+                let Some((_, at)) = best else { break };
+                let tail = parts.remove(at + 1);
+                parts[at].extend(tail);
+            }
+            out.extend(parts.iter().filter_map(|part| self.ids.get(part).copied()));
+        }
+        out
+    }
+}
+
+/// Cuts text where the tokenizer never merges: words with their leading
+/// space, contractions, numbers and punctuation.
+fn pieces(text: &str) -> Vec<&str> {
+    let kind = |c: char| {
+        if c.is_alphabetic() {
+            0
+        } else if c.is_numeric() {
+            1
+        } else if c.is_whitespace() {
+            2
+        } else {
+            3
+        }
+    };
+    let mut out = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let contraction = ["'s", "'t", "'re", "'ve", "'m", "'ll", "'d"]
+            .into_iter()
+            .find(|c| rest.starts_with(c));
+        let length = contraction.map(str::len).unwrap_or_else(|| {
+            let skip = usize::from(rest.starts_with(' ') && rest.len() > 1);
+            let first = rest[skip..].chars().next().map(kind);
+            rest[skip..]
+                .char_indices()
+                .find(|(_, c)| Some(kind(*c)) != first)
+                .map_or(rest.len(), |(i, _)| i + skip)
+        });
+        let (piece, tail) = rest.split_at(length);
+        out.push(piece);
+        rest = tail;
+    }
+    out
 }
 
 /// Greedy decoding can fall into a loop. Real choruses repeat too, so only
@@ -205,6 +328,20 @@ fn read_vocabulary(path: &Path) -> Result<Vec<Vec<u8>>> {
     let raw = std::fs::read_to_string(path)?;
     let map: HashMap<String, usize> =
         serde_json::from_str(&raw).map_err(|e| Error::Model(e.to_string()))?;
+    let bytes = byte_spelling();
+    let size = map.values().max().copied().unwrap_or(0) + 1;
+    let mut out = vec![Vec::new(); size.max(START as usize + 2_000)];
+    for (text, id) in map {
+        out[id] = text
+            .chars()
+            .filter_map(|c| bytes.get(&c).copied())
+            .collect();
+    }
+    Ok(out)
+}
+
+/// The printable character that stands for each byte.
+fn byte_spelling() -> HashMap<char, u8> {
     let mut bytes = HashMap::new();
     let mut extra = 256;
     for byte in 0..=255u8 {
@@ -217,15 +354,7 @@ fn read_vocabulary(path: &Path) -> Result<Vec<Vec<u8>>> {
         };
         bytes.insert(char::from_u32(spelled).expect("below surrogates"), byte);
     }
-    let size = map.values().max().copied().unwrap_or(0) + 1;
-    let mut out = vec![Vec::new(); size.max(START as usize + 2_000)];
-    for (text, id) in map {
-        out[id] = text
-            .chars()
-            .filter_map(|c| bytes.get(&c).copied())
-            .collect();
-    }
-    Ok(out)
+    bytes
 }
 
 struct MelSpectrogram {
@@ -324,3 +453,23 @@ impl MelSpectrogram {
 
 /// Languages in the order of their tokens.
 const LANGUAGES: &str = "en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su yue";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cuts_text_like_the_tokenizer() {
+        assert_eq!(
+            pieces(" Don't stop, 24 hours"),
+            [" Don", "'t", " stop", ",", " 24", " hours"]
+        );
+    }
+
+    #[test]
+    fn notices_endless_loops_but_not_choruses() {
+        let chorus = [5, 6, 7, 8].repeat(4);
+        assert!(!is_stuck(&chorus));
+        assert!(is_stuck(&[5, 6, 7, 8].repeat(9)));
+    }
+}

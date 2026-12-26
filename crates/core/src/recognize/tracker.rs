@@ -283,8 +283,8 @@ impl Tracker {
                 continue;
             }
             let evidence = judge(&voice);
-            let convinced = evidence.convinces()
-                || (evidence.hints() && self.repeats(&voice, self.updates));
+            let convinced =
+                evidence.convinces() || (evidence.hints() && self.repeats(&voice, self.updates));
             let accepted = match known {
                 Some(known) => {
                     // Repeated bars look alike. Only move when the old spot fails.
@@ -322,10 +322,9 @@ impl Tracker {
     /// Notes a weak hypothesis. True once it has predicted itself often enough.
     fn repeats(&mut self, voice: &Voice, update: usize) -> bool {
         let now = self.frames as f64;
-        let known = self
-            .rumors
-            .iter_mut()
-            .find(|r| r.voice.track == voice.track && (r.voice.at(now) - voice.at(now)).abs() < 3.0);
+        let known = self.rumors.iter_mut().find(|r| {
+            r.voice.track == voice.track && (r.voice.at(now) - voice.at(now)).abs() < 3.0
+        });
         match known {
             Some(rumor) => {
                 if rumor.last != update {
