@@ -1,0 +1,26 @@
+name: Support my DJ setup
+description: Ask for Lyrical to work with DJ software or hardware it doesn't know yet.
+title: "Setup: "
+labels: [enhancement, dj-setup]
+body:
+  - type: input
+    id: setup
+    attributes:
+      label: Software or hardware, with version
+      placeholder: Traktor Pro 4.1 with an S4 MK3
+    validations:
+      required: true
+  - type: textarea
+    id: signal
+    attributes:
+      label: How can another program tell what is playing?
+      description: For example a now-playing file, a local database, MIDI or OSC output, or a network protocol. Links to documentation help a lot. "I don't know" is fine.
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you help?
+      options:
+        - label: I can test builds on this setup
+        - label: I'd like to write the code

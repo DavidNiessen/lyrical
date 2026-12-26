@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://davidniessen.github.io/lyrical/docs/
+    about: Setup, indexing, the stage screen and common problems.
+  - name: Report a security problem
+    url: https://github.com/DavidNiessen/lyrical/security/advisories/new
+    about: Please report vulnerabilities privately, not as an issue.

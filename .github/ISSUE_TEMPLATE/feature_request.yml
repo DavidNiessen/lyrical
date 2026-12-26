@@ -1,0 +1,17 @@
+name: An idea
+description: Suggest something new or better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What gets in the way today?
+      description: Describe the moment in your set or your preparation where you'd want this.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+    validations:
+      required: true
