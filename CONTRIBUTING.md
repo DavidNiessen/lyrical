@@ -28,6 +28,8 @@ npm ci
 npm run tauri dev
 ```
 
+To work on the interface alone, run `npm run dev` and open the address it prints. In a browser the app shows a made-up library, so you don't need Rust or music.
+
 To try recognition without DJ gear, the command line tool writes a short mix of two files. `cargo run --release -p lyrical-cli -- help` lists everything it can do.
 
 Run these before you open a pull request. They are the checks that run on GitHub:
