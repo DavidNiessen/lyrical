@@ -27,7 +27,7 @@ These tracks are under **Problems** in the Library. If it happens with many trac
 
 ## The words are early or late
 
-If every track is off by the same amount, change the timing in the **Set** view. If only one track is off, [correct its text](/lyrical/docs/correct-lyrics/). The words are then timed again.
+If every track is off by the same amount, change the timing in the **Set** view. If only one track is off, [correct its text](/docs/correct-lyrics/). The words are then timed again.
 
 ## Something else
 

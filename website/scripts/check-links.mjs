@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const base = '/lyrical/';
+const base = '/';
 const dist = new URL('../dist/', import.meta.url).pathname;
 const pages = (await readdir(dist, { recursive: true })).filter((f) => f.endsWith('.html'));
 const html = new Map();

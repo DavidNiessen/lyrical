@@ -8,7 +8,7 @@ Everything for the show is in the **Set** view. Try it once at home with the sam
 
 ## Start the show
 
-1. Choose the [sound source](/lyrical/docs/connect-the-sound/).
+1. Choose the [sound source](/docs/connect-the-sound/).
 2. Press **Start listening**, play something and check that the level meter moves.
 3. Choose the display for the audience.
 4. Press **Open stage**. The lyrics and colours appear on that display, and you keep a preview on yours.
@@ -27,4 +27,4 @@ If the words come a little early or late on the big screen, change the timing. P
 
 There is nothing to press between tracks. While you mix, the colours follow your faders, and the lyrics change hands between two lines.
 
-Lyrical can only recognise music from your indexed library. [Add new tracks](/lyrical/docs/prepare-your-library/) before the gig.
+Lyrical can only recognise music from your indexed library. [Add new tracks](/docs/prepare-your-library/) before the gig.
