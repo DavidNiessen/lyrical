@@ -166,6 +166,10 @@ impl Desk {
             Event::State(state) => {
                 if let Some(desk) = app.try_state::<Desk>() {
                     *desk.state.lock() = state.clone();
+                    // A recording ends by itself.
+                    if matches!(state, State::Off) {
+                        desk.indexer.set_live(false);
+                    }
                 }
                 tell(&app, "state", state);
             }

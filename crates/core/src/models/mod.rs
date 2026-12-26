@@ -10,6 +10,7 @@ use std::path::Path;
 use ort::environment::Environment;
 use ort::ep;
 use ort::session::Session;
+use parking_lot::Mutex;
 
 use crate::error::{Error, Result};
 
@@ -28,6 +29,21 @@ pub enum Processor {
     Cpu,
 }
 
+/// ONNX Runtime allows one environment per process, also after it was
+/// dropped. So the first one stays.
+fn environment() -> Result<Environment> {
+    static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
+    let mut kept = ENVIRONMENT.lock();
+    if let Some(environment) = &*kept {
+        return Ok(environment.clone());
+    }
+    let environment = ort::init()
+        .with_name("lyrical")
+        .with_telemetry(false)
+        .build()?;
+    Ok(kept.insert(environment).clone())
+}
+
 /// Shared runtime for all models.
 #[derive(Clone)]
 pub struct Runtime {
@@ -37,12 +53,8 @@ pub struct Runtime {
 
 impl Runtime {
     pub fn new(processor: Processor) -> Result<Self> {
-        let environment = ort::init()
-            .with_name("lyrical")
-            .with_telemetry(false)
-            .build()?;
         Ok(Self {
-            environment,
+            environment: environment()?,
             processor,
         })
     }
@@ -68,5 +80,16 @@ impl Runtime {
                 .with_execution_providers([ep::WebGPU::default().build().error_on_failure()])?;
         }
         Ok(builder.commit_from_file(model)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starts_again_after_a_rest() {
+        drop(Runtime::new(Processor::Cpu).unwrap());
+        drop(Runtime::new(Processor::Auto).unwrap());
     }
 }
