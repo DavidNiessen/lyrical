@@ -6,6 +6,7 @@ order: 7
 
 ## The level meter doesn't move
 
+- Press **Start listening** first. If you can't press it, index at least one track.
 - Check that you chose the source your mix really comes from.
 - Your DJ software may use ASIO or exclusive mode, which can't be recorded as computer playback. Use your controller's or mixer's record input.
 - On a device with several channels, try another pair.

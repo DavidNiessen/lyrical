@@ -4,7 +4,11 @@ description: Choose how your mix reaches Lyrical, for software, controllers and 
 order: 3
 ---
 
-Lyrical needs to hear the finished mix, the same sound that goes to the speakers. Choose the source in the **Set** view, play something and watch the level meter. When it moves with the music, you're connected.
+Lyrical needs to hear the finished mix, the same sound that goes to the speakers.
+
+1. Choose the source in the **Set** view.
+2. Press **Start listening**. The button works once at least one track is indexed.
+3. Play something and watch the level meter. When it moves with the music, you're connected.
 
 ## Which way fits
 
