@@ -25,7 +25,10 @@ export function App() {
   useEffect(() => {
     const reload = () => void api.tracks().then(setTracks);
     const endings = [
-      on('progress', (progress) => change({ progress })),
+      on('progress', (progress) =>
+        // Lyrics are only written once the models are there.
+        change(progress.activity === 'lyrics' ? { progress, modelsInstalled: true } : { progress }),
+      ),
       on('state', (state) => change({ state })),
       on('stage', (stage) => change({ stage })),
       on('tracks', reload),

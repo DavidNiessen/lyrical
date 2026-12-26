@@ -6,10 +6,16 @@ import type { ViewProps } from './App';
 import { Art } from './Art';
 import { LyricsEditor } from './LyricsEditor';
 
+/** Nobody has listened for lyrics in this track yet. */
+function isWaiting(track: Track): boolean {
+  return track.lyrics === 'waiting' && track.problem === null;
+}
+
 const FILTERS = {
   all: { label: 'All', test: () => true },
   check: { label: 'To check', test: (track: Track) => track.unsure > 0 && track.lyrics !== 'edited' },
-  without: { label: 'Without lyrics', test: (track: Track) => track.lines === 0 },
+  coming: { label: 'Lyrics to come', test: isWaiting },
+  without: { label: 'Without lyrics', test: (track: Track) => track.lines === 0 && !isWaiting(track) },
   problems: {
     label: 'Problems',
     test: (track: Track) => track.problem !== null || track.lyrics === 'failed',
@@ -64,7 +70,7 @@ export function LibraryView(props: ViewProps) {
           <div className="filters" role="group" aria-label="Show">
             {(Object.keys(FILTERS) as Filter[]).map((key) => {
               const amount = tracks.filter(FILTERS[key].test).length;
-              if (key === 'problems' && amount === 0) return null;
+              if ((key === 'problems' || key === 'coming') && amount === 0 && filter !== key) return null;
               return (
                 <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
                   {FILTERS[key].label} <small>{amount.toLocaleString('en')}</small>
@@ -83,10 +89,11 @@ export function LibraryView(props: ViewProps) {
             Folders and lyrics
           </button>
         </div>
-        {!overview.preferences.lyrics && <LyricsOffer {...props} />}
+        {overview.preferences.lyrics ? <LyricsPlan {...props} /> : <LyricsOffer {...props} />}
         {shown.length > 0 ? (
           <TrackList
             tracks={shown}
+            planned={overview.preferences.lyrics}
             selected={selected}
             writing={overview.progress.activity === 'lyrics' ? overview.progress.track : null}
             select={(id) => {
@@ -140,6 +147,22 @@ function LyricsOffer({ overview, change, attempt }: ViewProps) {
   );
 }
 
+/** Says what will happen until the first lyrics are there. */
+function LyricsPlan({ overview, tracks }: ViewProps) {
+  if (tracks.length === 0 || tracks.some((track) => !isWaiting(track) && track.problem === null)) return null;
+  return (
+    <div className="offer">
+      <p>
+        <strong>Your lyrics are on the way.</strong> Lyrical first learns how your tracks sound
+        {!overview.modelsInstalled && ` and downloads the speech models (${gigabytes(overview.modelsBytes)})`}
+        . Then it writes one track after the other, which can take a minute or more each. You can close
+        Lyrical at any time, it carries on later. If you need a track sooner, open it and press “Write
+        lyrics”.
+      </p>
+    </div>
+  );
+}
+
 const ROW = 56;
 
 /** Only draws the rows in view, so large libraries scroll smoothly. */
@@ -147,6 +170,8 @@ function TrackList(props: {
   tracks: Track[];
   selected: number | null;
   writing: number | null;
+  /** Whether every track gets lyrics by itself. */
+  planned: boolean;
   select: (id: number) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -176,7 +201,7 @@ function TrackList(props: {
                 <span>{track.artist}</span>
               </span>
               <span className="status" data-tone={tone(track)}>
-                {track.id === props.writing ? 'Writing' : status(track)}
+                {track.id === props.writing ? 'Writing' : status(track, props.planned)}
               </span>
               <span className="time">{track.seconds > 0 ? clock(track.seconds) : ''}</span>
             </button>
@@ -187,12 +212,12 @@ function TrackList(props: {
   );
 }
 
-function status(track: Track): string {
+function status(track: Track, planned: boolean): string {
   if (track.problem) return 'Can’t be read';
-  if (!track.recognizable) return 'New';
+  if (!track.recognizable && !planned) return 'New';
   switch (track.lyrics) {
     case 'waiting':
-      return 'No lyrics yet';
+      return planned ? 'Lyrics to come' : 'Lyrics not written';
     case 'empty':
       return 'No clear vocals';
     case 'failed':
