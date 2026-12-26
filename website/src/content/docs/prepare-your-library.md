@@ -6,6 +6,12 @@ order: 2
 
 Do this at home and leave plenty of time. Writing lyrics for a big collection can take many hours.
 
+## Check your computer
+
+- **Windows:** a 64-bit PC.
+- **macOS:** a Mac with Apple silicon and macOS 14.6 or newer.
+- **Linux:** a 64-bit PC with glibc 2.38 or newer, such as Ubuntu 24.04 or Debian 13. Run `ldd --version` to see yours. On an older system Lyrical doesn't start.
+
 ## Add your music
 
 Open **Library** and add the folder your music is in. Lyrical reads FLAC, MP3, AAC and M4A, ALAC, WAV, AIFF and OGG files.
