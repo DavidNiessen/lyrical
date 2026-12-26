@@ -17,7 +17,7 @@ So if a file has no title tag and its name says something private, rename it, ad
 
 Audio, folder paths and account data are never sent.
 
-The lookup is on by default. When you turn it off, all words come from the models on your computer.
+The lookup is on by default. To turn it off, open **Folders and lyrics** in the Library and clear **Compare with published lyrics**. Then all words come from the models on your computer.
 
 ## What is downloaded
 

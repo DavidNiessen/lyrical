@@ -21,6 +21,10 @@ order: 7
 - Its lyrics may not be written yet. Lyrical doesn't write while a set is running.
 - Very chopped or unclear vocals are left without text. Lyrical shows nothing there rather than guesses.
 
+## Writing the lyrics fails
+
+These tracks are under **Problems** in the Library. If it happens with many tracks, your graphics card or its driver may be the reason. Update the driver first. If that doesn't help, open **Folders and lyrics** and turn on **Don't use the graphics card**. Writing is much slower that way.
+
 ## The words are early or late
 
 If every track is off by the same amount, change the timing in the **Set** view. If only one track is off, [correct its text](/lyrical/docs/correct-lyrics/). The words are then timed again.

@@ -22,4 +22,4 @@ Hide a line that shouldn't be on the big screen, such as shouts or something uns
 
 ## Tracks without any words
 
-These are under **Without lyrics**. **Write again** lets the models have another try. You can't type in lyrics for such a track yet, because the editor only changes lines that already exist.
+These are under **Without lyrics**. **Write lyrics** in the editor lets the models have another try. You can't type in lyrics for such a track yet, because the editor only changes lines that already exist.
