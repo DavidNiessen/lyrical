@@ -27,8 +27,6 @@ use crate::recognize::print::Print;
 const EXTENSIONS: [&str; 10] = [
     "aac", "aif", "aiff", "alac", "flac", "m4a", "mp3", "mp4", "ogg", "wav",
 ];
-/// Files decoded at the same time.
-const HANDS: usize = 3;
 /// Newly heard tracks after which the live recognition is refreshed.
 const BATCH: u64 = 24;
 /// Audio around a line that is used to time it again.
@@ -451,7 +449,7 @@ impl Worker {
             Ok(())
         };
         let outcome = rayon::ThreadPoolBuilder::new()
-            .num_threads(HANDS)
+            .num_threads(hands(signals.live.load(Ordering::Relaxed)))
             .build()
             .map_err(|e| Error::Invalid(e.to_string()))?
             .install(|| tracks.par_iter().with_max_len(1).try_for_each(work));
@@ -658,6 +656,13 @@ impl Ears<'_> {
             }
         }
     }
+}
+
+/// Tracks learned at the same time. Half of the processor stays free for other
+/// programs, and nearly all of it during a set.
+fn hands(live: bool) -> usize {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    if live { 1 } else { (threads / 2).clamp(1, 8) }
 }
 
 /// Learns how long a track takes, to estimate the rest.
