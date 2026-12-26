@@ -47,7 +47,7 @@ jobs:
             bundles: nsis,msi
           # Intel Macs are left out: ONNX Runtime has no ready-made library for them.
           - name: macOS
-            os: macos-latest
+            os: macos-15
             target: aarch64-apple-darwin
             bundles: dmg
           - name: Linux
