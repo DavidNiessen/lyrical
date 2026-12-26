@@ -175,7 +175,7 @@ fn viterbi(
     let row = |frame: usize| &emissions.values[frame * emissions.width..][..emissions.width];
     let score = |frame: usize, state: usize| {
         let row = row(frame);
-        if state % 2 == 0 {
+        if state.is_multiple_of(2) {
             // Between words the model may write a blank or stretch the space.
             let next_to_space = (state > 0 && targets[state / 2 - 1].0 == space)
                 || targets.get(state / 2).is_some_and(|t| t.0 == space);

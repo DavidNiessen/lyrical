@@ -1,6 +1,9 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use parking_lot::Mutex;
+use rayon::prelude::*;
+
 use super::index::{Index, Match, rate_grid};
 use super::landmarks::{Peak, PeakPicker};
 use super::print::Print;
@@ -18,19 +21,53 @@ const MAX_DECKS: usize = 3;
 /// Updates without evidence before a deck is dropped, about five seconds.
 const PATIENCE: u32 = 22;
 
+/// Prints kept in memory when they are loaded on demand.
+const SHELF: usize = 48;
+
+type Loader = Box<dyn Fn(usize) -> Print + Send + Sync>;
+
 /// The library as the tracker sees it. Track numbers match [`Index::build`].
+///
+/// The index stays in memory. Whole prints are only needed for the few tracks
+/// that may be playing, so large libraries load them when they come up.
 pub struct Library {
     pub index: Index,
-    pub prints: Vec<Arc<Print>>,
+    load: Loader,
+    shelf: Mutex<VecDeque<(usize, Arc<Print>)>>,
 }
 
 impl Library {
     pub fn new(prints: Vec<Arc<Print>>) -> Self {
-        let peaks: Vec<Vec<Peak>> = prints.iter().map(|p| p.peaks.clone()).collect();
+        let peaks = prints.par_iter().map(|p| p.peaks.clone());
+        let index = Index::build(peaks);
+        Self::with_loader(index, move |track| (*prints[track]).clone())
+    }
+
+    pub fn with_loader(
+        index: Index,
+        load: impl Fn(usize) -> Print + Send + Sync + 'static,
+    ) -> Self {
         Self {
-            index: Index::build(&peaks),
-            prints,
+            index,
+            load: Box::new(load),
+            shelf: Mutex::new(VecDeque::new()),
         }
+    }
+
+    pub fn print(&self, track: usize) -> Arc<Print> {
+        let mut shelf = self.shelf.lock();
+        if let Some(at) = shelf.iter().position(|(number, _)| *number == track) {
+            let found = shelf.remove(at).expect("just found");
+            let print = found.1.clone();
+            shelf.push_back(found);
+            return print;
+        }
+        let print = Arc::new((self.load)(track));
+        if shelf.len() >= SHELF {
+            shelf.pop_front();
+        }
+        shelf.push_back((track, print.clone()));
+        print
     }
 }
 
@@ -190,7 +227,7 @@ impl Tracker {
         let recent: Vec<Peak> = self.recent(SEARCH_WINDOW);
 
         for voice in &mut self.voices {
-            let print = &library.prints[voice.track as usize];
+            let print = &library.print(voice.track as usize);
             // Follow the grooves before judging, the window is still short of drift.
             if let Some((shift, _)) = align(&self.bands, self.frames, print, voice, 3.0) {
                 let end = now - ALIGN_WINDOW as f64 / 2.0;
@@ -205,7 +242,7 @@ impl Tracker {
         let mut claimed = vec![false; window.len()];
         self.voices.sort_by(|a, b| b.support.total_cmp(&a.support));
         for voice in &mut self.voices {
-            let print = &library.prints[voice.track as usize];
+            let print = &library.print(voice.track as usize);
             let evidence = support(&window, &claimed, print, voice, None);
             let _ = support(&window, &[], print, voice, Some(&mut claimed));
             let smoothing = if evidence.share > voice.support {
@@ -253,12 +290,12 @@ impl Tracker {
         let now = self.frames as f64;
         let mut best: Option<(Evidence, Voice)> = None;
         for candidate in found.into_iter().take(10) {
-            let print = &library.prints[candidate.track as usize];
+            let print = &library.print(candidate.track as usize);
             let known = self.voices.iter().position(|v| v.track == candidate.track);
-            if let Some(known) = known {
-                if (self.voices[known].at(now) - candidate.position).abs() < 12.0 {
-                    continue;
-                }
+            if let Some(known) = known
+                && (self.voices[known].at(now) - candidate.position).abs() < 12.0
+            {
+                continue;
             }
             let mut voice = Voice {
                 track: candidate.track,
@@ -312,10 +349,9 @@ impl Tracker {
             .voices
             .iter_mut()
             .min_by(|a, b| a.support.total_cmp(&b.support))
+            && weakest.support < voice.support
         {
-            if weakest.support < voice.support {
-                *weakest = voice;
-            }
+            *weakest = voice;
         }
     }
 
@@ -354,7 +390,7 @@ impl Tracker {
         for (part, range) in [(0, 0..SPLIT), (1, SPLIT..BANDS)] {
             let mut references: Vec<Vec<f32>> = Vec::new();
             for voice in &self.voices {
-                let print = &library.prints[voice.track as usize];
+                let print = &library.print(voice.track as usize);
                 references.push(
                     (first..self.bands.len())
                         .flat_map(|i| {
@@ -570,10 +606,10 @@ fn settle(bands: &VecDeque<[u8; BANDS]>, frames: u32, print: &Print, voice: &mut
             fixes: VecDeque::new(),
             ..*voice
         };
-        if let Some((shift, score)) = align(bands, frames, print, &trial, 5.0) {
-            if best.is_none_or(|(s, _, _)| score > s) {
-                best = Some((score, trial.position + shift, rate));
-            }
+        if let Some((shift, score)) = align(bands, frames, print, &trial, 5.0)
+            && best.is_none_or(|(s, _, _)| score > s)
+        {
+            best = Some((score, trial.position + shift, rate));
         }
     }
     let Some((_, position, rate)) = best else {

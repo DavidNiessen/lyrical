@@ -12,6 +12,10 @@ repository = "https://github.com/DavidNiessen/lyrical"
 [workspace.dependencies]
 lyrical-core = { path = "crates/core" }
 
+[workspace.lints.clippy]
+# Indices carry meaning in signal processing: bins, bands and frames.
+needless_range_loop = "allow"
+
 [profile.dev]
 opt-level = 1
 

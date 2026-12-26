@@ -9,6 +9,8 @@ use super::spectrum::BINS_PER_OCTAVE;
 /// deck puts peaks in between.
 const LIBRARY_FAN: usize = 6;
 const QUERY_FAN: usize = 14;
+/// Above this many tracks, fewer pairs are kept to save memory.
+const LARGE: usize = 4_000;
 /// Hashes that appear almost everywhere (kick patterns) say nothing.
 const CROWDED: f32 = 40.0;
 
@@ -37,14 +39,24 @@ pub struct Match {
 
 impl Index {
     /// Builds an index. The position in `tracks` becomes the track number.
-    pub fn build(tracks: &[Vec<Peak>]) -> Self {
+    pub fn build<I>(tracks: I) -> Self
+    where
+        I: IntoParallelIterator<Item = Vec<Peak>>,
+        I::Iter: IndexedParallelIterator,
+    {
+        let tracks = tracks.into_par_iter();
+        let count = tracks.len().min(u16::MAX as usize);
+        let fan = if count > LARGE {
+            LIBRARY_FAN / 2
+        } else {
+            LIBRARY_FAN
+        };
         let mut entries: Vec<(u32, u32)> = tracks
-            .par_iter()
-            .take(u16::MAX as usize)
+            .take(count)
             .enumerate()
             .flat_map_iter(|(number, peaks)| {
                 let mut out = Vec::new();
-                pairs(peaks, LIBRARY_FAN, MAX_GAP, |pair| {
+                pairs(&peaks, fan, MAX_GAP, |pair| {
                     if pair.frame > u16::MAX as u32 {
                         return;
                     }
@@ -69,7 +81,7 @@ impl Index {
         Self {
             starts,
             postings: entries.into_iter().map(|(_, posting)| posting).collect(),
-            tracks: tracks.len(),
+            tracks: count,
             crowded: ((average * CROWDED) as usize).max(400),
         }
     }
@@ -102,7 +114,7 @@ impl Index {
             .par_iter()
             .flat_map_iter(|&(rate, varispeed)| self.search_at(&query, reference, rate, varispeed))
             .collect();
-        found.sort_by(|a, b| b.votes.cmp(&a.votes));
+        found.sort_by_key(|m| std::cmp::Reverse(m.votes));
         // Neighbouring tempos find the same spot, keep the strongest of each.
         let mut kept: Vec<Match> = Vec::new();
         for candidate in found {

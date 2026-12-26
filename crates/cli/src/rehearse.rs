@@ -176,7 +176,7 @@ fn rehearse(
         let rate = random.between(1.0 - options.tempo, 1.0 + options.tempo);
         let keylock = random.next() < 0.7;
         let seconds = SOLO + BLEND;
-        let length = library.prints[track].seconds();
+        let length = library.print(track).seconds();
         if length < seconds * 1.2 + 40.0 {
             continue;
         }

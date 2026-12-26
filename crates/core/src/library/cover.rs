@@ -112,7 +112,7 @@ fn palette(picture: &DynamicImage) -> Palette {
         .filter(|(_, count)| *count > pixels.len() / 100)
         .map(|(center, count)| {
             let area = (count as f32 / pixels.len() as f32).sqrt();
-            (center, area * (0.25 + chroma(&center) * 6.0))
+            (center, area * (0.12 + chroma(&center) * 6.0))
         })
         .collect();
     groups.sort_by(|a, b| b.1.total_cmp(&a.1));

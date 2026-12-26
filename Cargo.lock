@@ -1038,6 +1038,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "symphonia",
+ "tempfile",
  "thiserror 2.0.24",
  "tracing",
  "unicode-normalization",
