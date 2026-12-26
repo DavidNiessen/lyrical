@@ -157,6 +157,7 @@ struct Outcome {
     waits: [f64; 2],
     solo: (u32, u32),
     wrong: u32,
+    strangers: std::collections::BTreeSet<usize>,
     updates: u32,
     share_error: f64,
     cost: f64,
@@ -236,7 +237,10 @@ fn rehearse(
         };
         for deck in &snapshot.decks {
             let Some(side) = sides.iter().position(|s| s.track == deck.track) else {
-                outcome.wrong += u32::from(deck.presence > 0.3);
+                if deck.presence > 0.3 {
+                    outcome.wrong += 1;
+                    outcome.strangers.insert(deck.track);
+                }
                 continue;
             };
             let audible = if side == 0 {
@@ -295,11 +299,16 @@ fn rehearse(
                 )
             })
             .collect();
+        for stranger in &outcome.strangers {
+            let name = files[*stranger].file_stem().unwrap_or_default();
+            println!("    {number} also heard {}", name.to_string_lossy());
+        }
         println!(
-            "{number:>3} waits {:>4.1} {:>4.1}  median {:>5.0} ms  solo {:>2}/{:<2} wrong {:<3} {}",
+            "{number:>3} waits {:>4.1} {:>4.1}  median {:>5.0} ms  cost {:>3.0} ms  solo {:>2}/{:<2} wrong {:<3} {}",
             outcome.waits[0],
             outcome.waits[1],
             errors.get(errors.len() / 2).copied().unwrap_or(f64::NAN),
+            outcome.cost,
             outcome.solo.0,
             outcome.solo.1,
             outcome.wrong,
