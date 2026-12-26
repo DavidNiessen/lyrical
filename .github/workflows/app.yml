@@ -10,7 +10,6 @@ on:
       - "package-lock.json"
       - "Cargo.toml"
       - "Cargo.lock"
-      - ".github/workflows/app.yml"
   push:
     branches: [main, master]
     paths: *app
