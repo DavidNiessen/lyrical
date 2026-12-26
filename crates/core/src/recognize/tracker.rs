@@ -59,6 +59,7 @@ pub struct Snapshot {
     pub decks: Vec<Deck>,
 }
 
+#[derive(Clone)]
 struct Voice {
     track: u16,
     run: u32,
@@ -93,8 +94,20 @@ pub struct Tracker {
     samples: u64,
     voices: Vec<Voice>,
     rates: Vec<(f64, bool)>,
+    /// Weak hypotheses that become decks once they repeat themselves.
+    rumors: Vec<Rumor>,
+    updates: usize,
     runs: u32,
 }
+
+struct Rumor {
+    voice: Voice,
+    seen: u32,
+    last: usize,
+}
+
+/// The tempo grid is spread over this many updates.
+const TURNS: usize = 3;
 
 impl Tracker {
     /// `range` is the largest tempo change to expect, 0.16 for 16 %.
@@ -110,6 +123,8 @@ impl Tracker {
             samples: 0,
             voices: Vec::new(),
             rates: rate_grid(range),
+            rumors: Vec::new(),
+            updates: 0,
             runs: 0,
         }
     }
@@ -168,6 +183,7 @@ impl Tracker {
     }
 
     fn update(&mut self) {
+        self.updates += 1;
         let library = self.library.clone();
         let now = self.frames as f64;
         let quiet = self.is_quiet();
@@ -213,7 +229,15 @@ impl Tracker {
             .retain(|v| v.misses < if v.hits > 8 { PATIENCE } else { 6 });
 
         if !quiet && !recent.is_empty() {
-            let found = library.index.search(&recent, self.frames, &self.rates);
+            let turn = self.updates % TURNS;
+            let rates: Vec<(f64, bool)> = self
+                .rates
+                .iter()
+                .copied()
+                .skip(turn)
+                .step_by(TURNS)
+                .collect();
+            let found = library.index.search(&recent, self.frames, &rates);
             self.consider(&library, &window, &claimed, found);
         }
         self.weigh(&library);
@@ -249,27 +273,32 @@ impl Tracker {
                 hits: 1,
                 fixes: VecDeque::new(),
             };
-            if !settle(&self.bands, self.frames, print, &mut voice) {
+            let judge = |voice: &Voice| match known {
+                // A jump on a known deck may reuse the peaks that deck claimed.
+                Some(_) => support(window, &[], print, voice, None),
+                None => support(window, claimed, print, voice, None),
+            };
+            if judge(&voice).surprise < 2.0 || !settle(&self.bands, self.frames, print, &mut voice)
+            {
                 continue;
             }
-            let evidence = match known {
-                // A jump on a known deck may reuse the peaks that deck claimed.
-                Some(_) => support(window, &[], print, &voice, None),
-                None => support(window, claimed, print, &voice, None),
-            };
+            let evidence = judge(&voice);
+            let convinced = evidence.convinces()
+                || (evidence.hints() && self.repeats(&voice, self.updates));
             let accepted = match known {
                 Some(known) => {
                     // Repeated bars look alike. Only move when the old spot fails.
                     let current = support(window, &[], print, &self.voices[known], None);
-                    evidence.convinces() && evidence.share > current.share * 1.35 + 0.05
+                    convinced && evidence.share > current.share * 1.35 + 0.05
                 }
-                None => evidence.convinces(),
+                None => convinced,
             };
             if accepted && best.as_ref().is_none_or(|(b, _)| evidence.share > b.share) {
                 voice.support = evidence.share;
                 best = Some((evidence, voice));
             }
         }
+        self.rumors.retain(|r| r.last + 4 * TURNS > self.updates);
         let Some((_, mut voice)) = best else { return };
         self.runs += 1;
         voice.run = self.runs;
@@ -286,6 +315,33 @@ impl Tracker {
         {
             if weakest.support < voice.support {
                 *weakest = voice;
+            }
+        }
+    }
+
+    /// Notes a weak hypothesis. True once it has predicted itself often enough.
+    fn repeats(&mut self, voice: &Voice, update: usize) -> bool {
+        let now = self.frames as f64;
+        let known = self
+            .rumors
+            .iter_mut()
+            .find(|r| r.voice.track == voice.track && (r.voice.at(now) - voice.at(now)).abs() < 3.0);
+        match known {
+            Some(rumor) => {
+                if rumor.last != update {
+                    rumor.seen += 1;
+                    rumor.last = update;
+                }
+                rumor.voice = voice.clone();
+                rumor.seen >= 3
+            }
+            None => {
+                self.rumors.push(Rumor {
+                    voice: voice.clone(),
+                    seen: 1,
+                    last: update,
+                });
+                false
             }
         }
     }
@@ -367,6 +423,9 @@ struct Evidence {
 impl Evidence {
     fn holds(&self) -> bool {
         self.surprise > 3.5 && self.share > 0.05
+    }
+    fn hints(&self) -> bool {
+        self.surprise > 4.0 && self.share > 0.07
     }
     fn convinces(&self) -> bool {
         self.surprise > 7.0 && self.share > 0.12

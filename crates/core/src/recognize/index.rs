@@ -127,32 +127,49 @@ impl Index {
         } else {
             0
         };
-        // Track and offset bucket to (last voting anchor, votes, offset sum).
-        let mut votes: HashMap<u32, (u32, u32, f64), BuildFast> = HashMap::default();
-        for pair in query {
-            let gap = (pair.gap as f64 * rate).round() as i32;
-            let behind = (reference as f64 - pair.frame as f64) * rate;
-            let anchor = pair.frame << 8 | pair.bin as u32;
-            let mut previous = None;
-            for wobble in [0, -1, 1] {
-                let hash = landmarks::hash(pair.bin as i32 - shift, pair.leap as i32, gap + wobble);
-                if hash.is_none() || hash == previous {
-                    continue;
-                }
-                previous = hash;
-                for &posting in self.lookup(hash.unwrap_or_default()) {
-                    let position = (posting & 0xffff) as f64 + behind;
-                    let bucket = ((position + OFFSET) / BUCKET) as u32;
-                    let entry = votes.entry((posting & 0xffff_0000) | bucket).or_default();
-                    if entry.0 != anchor {
-                        *entry = (anchor, entry.1 + 1, entry.2 + position);
+        let visit = |each: &mut dyn FnMut(u32, u32, f64)| {
+            for pair in query {
+                let gap = (pair.gap as f64 * rate).round() as i32;
+                let behind = (reference as f64 - pair.frame as f64) * rate;
+                let anchor = pair.frame << 8 | pair.bin as u32;
+                let mut previous = None;
+                for wobble in [0, -1, 1] {
+                    let hash =
+                        landmarks::hash(pair.bin as i32 - shift, pair.leap as i32, gap + wobble);
+                    if hash.is_none() || hash == previous {
+                        continue;
+                    }
+                    previous = hash;
+                    for &posting in self.lookup(hash.unwrap_or_default()) {
+                        let position = (posting & 0xffff) as f64 + behind;
+                        let bucket = ((position + OFFSET) / BUCKET) as u32;
+                        each((posting & 0xffff_0000) | bucket, anchor, position);
                     }
                 }
             }
-        }
+        };
+        // Nearly all votes are noise. A small table of rough counts rules those
+        // out before anything is counted exactly.
+        let slot = |key: u32| (key.wrapping_mul(0x9e37_79b1) >> 16) as usize;
+        let mut rough = vec![0u8; 1 << 16];
+        visit(&mut |key, _, _| {
+            let count = &mut rough[slot(key)];
+            *count = count.saturating_add(1);
+        });
+        // Track and offset bucket to (last voting anchor, votes, offset sum).
+        let mut votes: HashMap<u32, (u32, u32, f64), BuildFast> = HashMap::default();
+        visit(&mut |key, anchor, position| {
+            if rough[slot(key)] < 6 {
+                return;
+            }
+            let entry = votes.entry(key).or_default();
+            if entry.0 != anchor {
+                *entry = (anchor, entry.1 + 1, entry.2 + position);
+            }
+        });
         votes
             .iter()
-            .filter(|(_, entry)| entry.1 >= 4)
+            .filter(|(_, entry)| entry.1 >= 5)
             .map(|(&key, entry)| {
                 let mut count = entry.1;
                 let mut sum = entry.2;
