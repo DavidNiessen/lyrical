@@ -13,6 +13,8 @@ export function LyricsEditor(props: { track: Track; overview: Overview; close: (
   const [lyrics, setLyrics] = useState<Lyrics | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  /** The track waits for its turn after a click on "Write lyrics". */
+  const [queued, setQueued] = useState(false);
   const live = overview.state.state !== 'off';
   const writing = overview.progress.activity === 'lyrics' && overview.progress.track === track.id;
   const player = usePlayer(track.id);
@@ -21,6 +23,11 @@ export function LyricsEditor(props: { track: Track; overview: Overview; close: (
   useEffect(() => {
     if (track.lyrics !== 'edited' || !lyrics) void api.lyrics(track.id).then(setLyrics);
   }, [track.id, track.lyrics]);
+
+  // Once it is being written, the progress bar takes over.
+  useEffect(() => {
+    if (writing) setQueued(false);
+  }, [writing]);
 
   const fail = (error: unknown) => setProblem(String(error));
   const save = (lines: Line[]) => {
@@ -46,7 +53,11 @@ export function LyricsEditor(props: { track: Track; overview: Overview; close: (
   };
   const again = () => {
     setAsking(false);
-    void api.prepareLyrics(track.id).catch(fail);
+    setQueued(true);
+    void api.prepareLyrics(track.id).catch((error) => {
+      setQueued(false);
+      fail(error);
+    });
   };
 
   const lines = lyrics?.lines ?? [];
@@ -84,10 +95,16 @@ export function LyricsEditor(props: { track: Track; overview: Overview; close: (
           <>
             {canWrite && (
               <button
-                disabled={writing}
+                disabled={writing || queued}
                 onClick={() => (track.lyrics === 'edited' ? setAsking(true) : again())}
               >
-                {writing ? 'Writing' : lines.length > 0 ? 'Write again' : 'Write lyrics'}
+                {writing
+                  ? 'Writing'
+                  : queued
+                    ? 'Waiting for its turn'
+                    : lines.length > 0
+                      ? 'Write again'
+                      : 'Write lyrics'}
               </button>
             )}
             <button className="quiet" onClick={() => void api.showFile(track.id).catch(fail)}>
