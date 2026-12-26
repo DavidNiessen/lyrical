@@ -1,0 +1,185 @@
+@import '@fontsource-variable/mona-sans/wdth.css';
+
+:root {
+  --tint: #ffe3c8;
+  --night: #09080a;
+  --page: light-dark(#f1f2f3, #111013);
+  --text: light-dark(#1b1a1e, #e9e6e6);
+  --quiet: light-dark(#5a5860, #a5a1a6);
+  --rule: light-dark(#d3d3d8, #2f2c33);
+  --raised: light-dark(#fff, #1a181d);
+  --accent: light-dark(#a83a12, #ffb27d);
+  --edge: clamp(1.25rem, 6vw, 6.5rem);
+  color-scheme: light dark;
+  font-family: 'Mona Sans Variable', system-ui, sans-serif;
+  font-size: 100%;
+  line-height: 1.6;
+  color: var(--text);
+  background: var(--page);
+  -webkit-text-size-adjust: 100%;
+}
+
+:root[data-stage] {
+  color-scheme: dark;
+  color: var(--tint);
+  background: var(--night);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body,
+h1,
+h2,
+h3,
+p,
+ol,
+ul,
+figure,
+fieldset {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 0.08em;
+}
+
+:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 4px;
+  border-radius: 3px;
+}
+
+::selection {
+  background: var(--tint);
+  color: #17100c;
+}
+
+.hidden-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip {
+  position: absolute;
+  left: var(--edge);
+  top: -4rem;
+  z-index: 10;
+  padding: 0.6rem 1rem;
+  background: var(--tint);
+  color: #17100c;
+}
+
+.skip:focus {
+  top: 0.75rem;
+}
+
+/* The name fills up like a sung word, and again when you point at it. */
+.wordmark {
+  font-weight: 800;
+  font-size: 1.4rem;
+  letter-spacing: -0.025em;
+  text-decoration: none;
+  color: transparent;
+  --ink: var(--text);
+  background: linear-gradient(
+    90deg,
+    var(--ink) 45%,
+    color-mix(in srgb, var(--ink) 38%, transparent) 58%
+  );
+  background-size: 230% 100%;
+  background-position: 62% 0;
+  background-clip: text;
+  -webkit-background-clip: text;
+  transition: background-position 0.9s cubic-bezier(0.3, 0, 0.2, 1);
+}
+
+[data-stage] .wordmark {
+  --ink: var(--tint);
+}
+
+.wordmark:hover,
+.wordmark:focus-visible {
+  background-position: 0 0;
+}
+
+.top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding: 1.5rem var(--edge);
+}
+
+.top nav {
+  display: flex;
+  gap: clamp(1rem, 2.6vw, 2.2rem);
+}
+
+.top nav a {
+  padding-block: 0.4rem;
+  font-weight: 550;
+  text-decoration-color: transparent;
+  transition: text-decoration-color 0.2s;
+}
+
+.top nav a:hover,
+.top nav a[aria-current] {
+  text-decoration-color: currentColor;
+}
+
+.button {
+  display: inline-block;
+  padding: 0.85rem 1.35rem;
+  border-radius: 5px;
+  background: var(--text);
+  color: var(--page);
+  font-weight: 700;
+  text-decoration: none;
+  transition: scale 0.15s;
+}
+
+.button:active {
+  scale: 0.97;
+}
+
+[data-stage] .button {
+  background: var(--tint);
+  color: #17100c;
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 2rem;
+  padding: 2rem var(--edge);
+  font-size: 0.95rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
+}

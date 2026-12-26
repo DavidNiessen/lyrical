@@ -1,0 +1,141 @@
+---
+import Lines from '../components/Lines.astro';
+import Base from '../layouts/Base.astro';
+import { callMeBack, lateKiosk, saltFlats, whiteLabel } from '../data/records';
+import { path, repo } from '../lib/paths';
+
+const sleeves = [saltFlats, callMeBack, whiteLabel];
+---
+
+<Base
+  stage
+  title="Lyrical: live lyrics and visuals for DJ sets"
+  description="A free desktop app for DJs. Lyrical recognises the track you are playing and shows its lyrics on a screen, over moving colours made from the cover."
+>
+  <canvas id="stage" slot="behind" aria-hidden="true"></canvas>
+
+  <main id="main">
+    <section id="hero">
+      <div class="lyrics" id="hero-lyrics"><Lines lines={lateKiosk.lines} heading /></div>
+      <div class="pitch">
+        <p>
+          Lyrical is a free desktop app for DJs. It listens to your mix, recognises the track from your
+          own library and puts the lyrics on the screen behind you, moving with the vocals.
+        </p>
+        <p class="actions">
+          <a class="button" href={path('download/')}>Download Lyrical</a>
+          <a href={path('docs/')}>Read the docs</a>
+        </p>
+      </div>
+    </section>
+
+    <section id="pour">
+      <div class="pin">
+        <figure id="sleeve"><img src={path(saltFlats.cover)} alt="" width="512" height="512" /></figure>
+        <div class="copy">
+          <h2>Every track brings its own colours</h2>
+          <p>
+            The cover melts into a slow background that swells gently with the music. A file without a
+            cover still gets colours of its own.
+          </p>
+          <fieldset>
+            <legend>Pour out another sleeve</legend>
+            {
+              sleeves.map((record, i) => (
+                <label>
+                  <input type="radio" name="sleeve" value={record.id} checked={i === 0} />
+                  <img src={path(record.cover)} alt="" width="72" height="72" loading="lazy" />
+                  <span>{record.artwork ? record.title.replace(/ \(.*/, '') : 'No cover'}</span>
+                </label>
+              ))
+            }
+          </fieldset>
+        </div>
+      </div>
+    </section>
+
+    <section id="words">
+      <div class="pin">
+        <div class="copy">
+          <h2>No lyrics online? It writes them down.</h2>
+          <p>
+            Bootlegs, edits and that one remix from a friend rarely have lyrics anywhere. When the public
+            database has nothing, a speech model on your own computer listens to the vocals and notes
+            every word and when it is sung.
+          </p>
+        </div>
+        <canvas id="wave" role="img" aria-label={`A waveform turns into the words “${callMeBack.lines[0]!.text}”`}></canvas>
+        <ol class="steps">
+          <li data-step>The full mix</li>
+          <li data-step>Only the vocals</li>
+          <li data-step>Words, in time</li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="mix">
+      <div class="copy">
+        <h2>Mix, and the words change hands</h2>
+        <p>
+          Bring in the next track and its colours swirl through the old ones while its lyrics take over.
+          Try the crossfader.
+        </p>
+      </div>
+      <div class="decks">
+        <div class="lyrics" id="out-lyrics"><Lines lines={callMeBack.lines} /></div>
+        <div class="lyrics" id="in-lyrics"><Lines lines={lateKiosk.verse!} /></div>
+      </div>
+      <div class="desk">
+        <span>{callMeBack.title}</span>
+        <label class="hidden-label" for="fader">Crossfader</label>
+        <input id="fader" type="range" min="0" max="1000" value="0" />
+        <span>{lateKiosk.title}</span>
+      </div>
+    </section>
+
+    <section id="gig">
+      <h2>Works with whatever you play on</h2>
+      <p class="lead">
+        Lyrical hears what the crowd hears. It follows the sound of your mix, so it is built to work with
+        any DJ software, controller or pair of decks.
+      </p>
+      <ol>
+        <li>
+          <h3>Before the gig</h3>
+          <p>Choose your music folder. Lyrical indexes it once, and only ever reads your files.</p>
+        </li>
+        <li>
+          <h3>At the booth</h3>
+          <p>Give the computer running Lyrical the sound of your mix.</p>
+        </li>
+        <li>
+          <h3>During the set</h3>
+          <p>Put the stage on the big screen and play. There is nothing to press between tracks.</p>
+        </li>
+      </ol>
+      <p class="actions">
+        <a class="button" href={path('download/')}>Download Lyrical</a>
+        <a href={repo}>See the code on GitHub</a>
+      </p>
+    </section>
+  </main>
+
+  <aside id="now" aria-label="Background">
+    <img id="now-cover" src={path(lateKiosk.cover)} alt="" width="44" height="44" />
+    <span id="now-title">{lateKiosk.title}</span>
+    <button id="play" type="button" aria-label="Pause the animations">
+      <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
+        <path class="pause" d="M5 3h4v14H5zM11 3h4v14h-4z"></path>
+        <path class="go" d="M5 2.5v15L17 10z"></path>
+      </svg>
+    </button>
+  </aside>
+</Base>
+
+<script>
+  import '../scripts/landing';
+</script>
+
+<style is:global>
+  @import '../styles/landing.css';
+</style>

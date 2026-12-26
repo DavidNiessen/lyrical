@@ -1,0 +1,53 @@
+---
+import '../styles/global.css';
+import { path, repo } from '../lib/paths';
+
+interface Props {
+  title: string;
+  description: string;
+  /** The landing page: always dark, with the animated background. */
+  stage?: boolean;
+  section?: 'docs' | 'download';
+}
+const { title, description, stage = false, section } = Astro.props;
+const url = new URL(Astro.url.pathname, Astro.site);
+const image = new URL(path('social.png'), Astro.site);
+---
+
+<!doctype html>
+<html lang="en" data-stage={stage || undefined}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={url} />
+    <link rel="icon" type="image/svg+xml" href={path('icon.svg')} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={url} />
+    <meta property="og:image" content={image} />
+    <meta property="og:image:alt" content="Large lyrics over a blurred, glowing orange background" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content={stage ? '#09080a' : '#111013'} />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <slot name="behind" />
+    <header class="top">
+      <a class="wordmark" href={path()}>Lyrical</a>
+      <nav aria-label="Main">
+        <a href={path('docs/')} aria-current={section === 'docs' ? 'true' : undefined}>Docs</a>
+        <a href={path('download/')} aria-current={section === 'download' ? 'true' : undefined}>Download</a>
+        <a href={repo}>GitHub</a>
+      </nav>
+    </header>
+    <slot />
+    <footer class="foot">
+      <span>Lyrical is free and open source under the <a href={`${repo}/blob/master/LICENSE`}>MIT license</a>.</span>
+      <a href={`${repo}/issues`}>Report a problem</a>
+      <a href={`${repo}/blob/master/CONTRIBUTING.md`}>Contribute</a>
+    </footer>
+  </body>
+</html>
