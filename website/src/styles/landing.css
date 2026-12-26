@@ -24,6 +24,8 @@
 .top {
   position: absolute;
   inset: 0 0 auto;
+  /* The opening section comes later and would catch every click up here. */
+  z-index: 1;
 }
 
 h2 {
