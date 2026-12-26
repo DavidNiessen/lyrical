@@ -21,12 +21,14 @@ Thanks for helping. Bug reports from real sets, tests on gear we don't own and c
 
 ## The app
 
-You need Node.js 24, stable Rust and the [system packages for Tauri](https://tauri.app/start/prerequisites/).
+You need Node.js 24, stable Rust and the [system packages for Tauri](https://tauri.app/start/prerequisites/). [Build from source](https://davidniessen.github.io/lyrical/docs/build-from-source/) lists what macOS and Linux need on top.
 
 ```sh
 npm ci
-npm run tauri build
+npm run tauri dev
 ```
+
+To try recognition without DJ gear, the command line tool writes a short mix of two files. `cargo run --release -p lyrical-cli -- help` lists everything it can do.
 
 Run these before you open a pull request. They are the checks that run on GitHub:
 
