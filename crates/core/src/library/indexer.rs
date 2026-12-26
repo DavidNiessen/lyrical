@@ -322,12 +322,6 @@ impl Worker {
             self.tell(Progress::new(Activity::Paused));
             return Ok(false);
         }
-        let unheard = self.store.unheard()?;
-        if !unheard.is_empty() {
-            self.listen(&unheard)?;
-            return Ok(true);
-        }
-        let waiting = self.store.without_lyrics()?;
         while let Some(id) = self.urgent.front() {
             if self.store.track(*id)?.is_some_and(|t| t.recognizable) {
                 break;
@@ -335,11 +329,23 @@ impl Worker {
             self.urgent.pop_front();
         }
         let urgent = self.urgent.front().copied();
+        let resting = self.preferences.rest_while_live && self.signals.live.load(Ordering::Relaxed);
+        let held = matches!(&self.trouble, Some((_, until)) if Instant::now() < *until);
+        // Learning takes minutes and lyrics take hours, so learning goes first.
+        // Only a track the DJ asked for does not have to wait.
+        if urgent.is_none() || resting || held {
+            let unheard = self.store.unheard()?;
+            if !unheard.is_empty() {
+                self.listen(&unheard)?;
+                return Ok(true);
+            }
+        }
+        let waiting = self.store.without_lyrics()?;
         if urgent.is_none() && (waiting.is_empty() || !self.preferences.lyrics) {
             self.tell(Progress::new(Activity::Idle));
             return Ok(false);
         }
-        if self.preferences.rest_while_live && self.signals.live.load(Ordering::Relaxed) {
+        if resting {
             self.tell(Progress::new(Activity::Resting));
             return Ok(false);
         }
@@ -365,12 +371,17 @@ impl Worker {
         }
         let id = urgent.unwrap_or_else(|| waiting[0].0);
         // Without the wish for all lyrics, only the asked ones will follow.
-        let left = if self.preferences.lyrics {
-            waiting.len().max(self.urgent.len())
+        let (done, left) = if self.preferences.lyrics {
+            let ended = self
+                .store
+                .recognizable()?
+                .len()
+                .saturating_sub(waiting.len());
+            (ended, waiting.len().max(1))
         } else {
-            self.urgent.len()
+            (0, self.urgent.len())
         };
-        self.prepare(id, left)?;
+        self.prepare(id, done, left)?;
         self.urgent.retain(|other| *other != id);
         Ok(true)
     }
@@ -409,7 +420,10 @@ impl Worker {
     /// Reads tags, cover and sound of every file in `tracks`.
     fn listen(&self, tracks: &[(i64, PathBuf)]) -> Result<()> {
         let mut progress = Progress::new(Activity::Listening);
-        progress.total = tracks.len() as u64;
+        // Counts the whole library, also after a break.
+        progress.total = self.store.tracks()?.len().max(tracks.len()) as u64;
+        let before = progress.total - tracks.len() as u64;
+        progress.done = before;
         self.tell(progress.clone());
         let begun = Instant::now();
         let progress = Mutex::new(progress);
@@ -428,7 +442,7 @@ impl Worker {
             }
             let mut progress = progress.lock();
             progress.done += 1;
-            let each = begun.elapsed().as_secs_f64() / progress.done as f64;
+            let each = begun.elapsed().as_secs_f64() / (progress.done - before) as f64;
             progress.seconds_left = Some(each * (progress.total - progress.done) as f64);
             notify(Change::Progress(progress.clone()));
             if progress.done.is_multiple_of(BATCH) {
@@ -486,15 +500,16 @@ impl Worker {
         Ok(())
     }
 
-    fn prepare(&mut self, id: i64, waiting: usize) -> Result<()> {
+    fn prepare(&mut self, id: i64, done: usize, left: usize) -> Result<()> {
         let Some(track) = self.store.track(id)? else {
             return Ok(());
         };
         let mut studio = self.studio.take().ok_or(Error::Cancelled)?;
         let mut progress = Progress::new(Activity::Lyrics);
         progress.track = Some(id);
-        progress.total = waiting as u64;
-        progress.seconds_left = self.pace.estimate(waiting);
+        progress.done = done as u64;
+        progress.total = (done + left) as u64;
+        progress.seconds_left = self.pace.estimate(left);
         self.tell(progress.clone());
         let begun = Instant::now();
         let mut told = Instant::now();

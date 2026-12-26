@@ -61,7 +61,7 @@ export function LyricsEditor(props: { track: Track; overview: Overview; close: (
   };
 
   const lines = lyrics?.lines ?? [];
-  const canWrite = overview.modelsInstalled && track.recognizable;
+  const canWrite = track.recognizable && (overview.modelsInstalled || overview.preferences.lyrics);
   return (
     <aside className="panel editor">
       <header>
@@ -117,7 +117,9 @@ export function LyricsEditor(props: { track: Track; overview: Overview; close: (
         <p className="nothing">
           {track.lyrics === 'empty'
             ? 'No clear vocals were found in this track.'
-            : 'There are no lyrics yet.'}
+            : track.lyrics === 'waiting' && overview.preferences.lyrics
+              ? 'The lyrics are still to come. Press “Write lyrics” to put this track first.'
+              : 'There are no lyrics yet.'}
         </p>
       )}
       <ol>

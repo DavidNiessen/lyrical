@@ -146,13 +146,26 @@ const begun = performance.now() / 1000 - Number(asked.get('at') ?? 0);
 
 const progress: Progress = {
   activity: 'lyrics',
-  done: 0,
-  total: 212,
+  done: 38,
+  total: 250,
   track: 6,
   part: 0.42,
   secondsLeft: 9_400,
   problem: null,
 };
+
+// The first minutes with a new library.
+if (asked.has('new')) {
+  Object.assign(progress, {
+    activity: 'listening',
+    done: 5,
+    total: 12,
+    track: null,
+    part: 0,
+    secondsLeft: 380,
+  });
+  for (const track of tracks) Object.assign(track, { lyrics: 'waiting', lines: 0, unsure: 0 });
+}
 
 const overview = (): Overview => ({
   version: '0.0.0',
@@ -164,7 +177,7 @@ const overview = (): Overview => ({
   paused: false,
   state: live ? { state: 'listening' } : { state: 'off' },
   stage: null,
-  modelsInstalled: !asked.has('empty'),
+  modelsInstalled: !asked.has('empty') && !asked.has('new'),
   modelsBytes: 2_301_761_709,
 });
 
