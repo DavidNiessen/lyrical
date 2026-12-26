@@ -21,7 +21,7 @@ Thanks for helping. Bug reports from real sets, tests on gear we don't own and c
 
 ## The app
 
-You need Node.js 24, stable Rust and the [system packages for Tauri](https://tauri.app/start/prerequisites/). [Build from source](https://davidniessen.github.io/lyrical/docs/build-from-source/) lists what macOS and Linux need on top.
+You need Node.js 24, stable Rust and the [system packages for Tauri](https://tauri.app/start/prerequisites/). [Build from source](https://lyrical.niessen.dev/docs/build-from-source/) lists what macOS and Linux need on top.
 
 ```sh
 npm ci

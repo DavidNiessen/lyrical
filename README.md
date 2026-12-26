@@ -5,7 +5,7 @@ Live lyrics and visuals for DJ sets.
 [![App checks](https://github.com/DavidNiessen/lyrical/actions/workflows/app.yml/badge.svg)](https://github.com/DavidNiessen/lyrical/actions/workflows/app.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-informational)](LICENSE)
 
-[Website](https://davidniessen.github.io/lyrical/) · [Docs](https://davidniessen.github.io/lyrical/docs/) · [Download](https://davidniessen.github.io/lyrical/download/)
+[Website](https://lyrical.niessen.dev/) · [Docs](https://lyrical.niessen.dev/docs/) · [Download](https://lyrical.niessen.dev/download/)
 
 ![Large lyrics that fill with light, over a blurred orange background](website/public/social.png)
 
@@ -18,11 +18,11 @@ Lyrical is a desktop app for DJs. It listens to your mix, recognises the track f
 - **Leaves your music alone.** Your library is indexed once, on your computer, and the files are only read.
 
 > [!NOTE]
-> The first version is still in development. Releases will show up on the [download page](https://davidniessen.github.io/lyrical/download/).
+> The first version is still in development. Releases will show up on the [download page](https://lyrical.niessen.dev/download/).
 
 ## Development
 
-You need Node.js 24, stable Rust and the [system packages for Tauri](https://tauri.app/start/prerequisites/). [Build from source](https://davidniessen.github.io/lyrical/docs/build-from-source/) lists what macOS and Linux need on top.
+You need Node.js 24, stable Rust and the [system packages for Tauri](https://tauri.app/start/prerequisites/). [Build from source](https://lyrical.niessen.dev/docs/build-from-source/) lists what macOS and Linux need on top.
 
 ```sh
 git clone https://github.com/DavidNiessen/lyrical.git
