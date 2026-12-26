@@ -66,7 +66,10 @@ vec2 turn(vec2 p, float a) {
 vec3 calm(vec3 c) {
   float grey = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = max(mix(vec3(grey), c, 1.25), 0.0);
-  return c * 0.23 / (0.15 + grey);
+  // Black and white covers get deeper shadows, or they turn into flat grey.
+  float high = max(c.r, max(c.g, c.b));
+  float hue = (high - min(c.r, min(c.g, c.b))) / max(high, 0.001);
+  return c * mix(0.13 / (0.3 + grey), 0.23 / (0.15 + grey), smoothstep(0.08, 0.4, hue));
 }
 
 // Two turning copies of the cover that slowly fold into each other.
