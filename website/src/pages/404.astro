@@ -1,0 +1,31 @@
+---
+import Base from '../layouts/Base.astro';
+import { path } from '../lib/paths';
+---
+
+<Base title="Page not found | Lyrical" description="This page does not exist.">
+  <main id="main">
+    <h1>Nobody wrote the words for this page</h1>
+    <p>The address is wrong or the page has moved. Try <a href={path()}>the start page</a> or <a href={path('docs/')}>the docs</a>.</p>
+  </main>
+</Base>
+
+<style>
+  main {
+    min-height: 65vh;
+    padding: 14vh var(--edge);
+  }
+
+  h1 {
+    max-width: 13em;
+    font-size: clamp(2.4rem, 6vw, 4.6rem);
+    font-weight: 800;
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+  }
+
+  p {
+    margin-top: 1.5rem;
+    font-size: 1.15rem;
+  }
+</style>

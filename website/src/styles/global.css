@@ -43,6 +43,16 @@ fieldset {
   margin: 0;
 }
 
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100svh;
+}
+
+.foot {
+  margin-top: auto;
+}
+
 ul,
 ol {
   padding: 0;
