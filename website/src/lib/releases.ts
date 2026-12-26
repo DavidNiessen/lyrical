@@ -32,8 +32,8 @@ const KINDS: { test: RegExp; platform: Platform['id']; label: string; note: stri
   { test: /setup\.exe$/i, platform: 'windows', label: 'Installer (.exe)', note: 'Right for most people' },
   { test: /\.msi$/i, platform: 'windows', label: 'MSI package', note: 'For managed computers' },
   { test: /\.dmg$/i, platform: 'macos', label: 'Disk image (.dmg)', note: 'Apple silicon, macOS 14.6 or newer' },
-  { test: /\.AppImage$/i, platform: 'linux', label: 'AppImage', note: 'Runs on most distributions' },
-  { test: /\.deb$/i, platform: 'linux', label: 'Debian package (.deb)', note: 'For Debian and Ubuntu' },
+  { test: /\.AppImage$/i, platform: 'linux', label: 'AppImage', note: 'For any distribution with glibc 2.38 or newer' },
+  { test: /\.deb$/i, platform: 'linux', label: 'Debian package (.deb)', note: 'For Ubuntu 24.04, Debian 13 or newer' },
 ];
 
 const NAMES = { windows: 'Windows', macos: 'macOS', linux: 'Linux' } as const;
