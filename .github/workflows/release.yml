@@ -45,13 +45,10 @@ jobs:
             os: windows-latest
             target: x86_64-pc-windows-msvc
             bundles: nsis,msi
-          - name: macOS (Apple silicon)
+          # Intel Macs are left out: ONNX Runtime has no ready-made library for them.
+          - name: macOS
             os: macos-latest
             target: aarch64-apple-darwin
-            bundles: dmg
-          - name: macOS (Intel)
-            os: macos-latest
-            target: x86_64-apple-darwin
             bundles: dmg
           - name: Linux
             os: ubuntu-22.04
