@@ -1,0 +1,19 @@
+[package]
+name = "lyrical-cli"
+description = "Command line tools for Lyrical"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "lyrical-cli"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+lyrical-core.workspace = true
+rayon = "1.12.0"
+serde_json = "1.0.157"
+walkdir = "3.1.1"
