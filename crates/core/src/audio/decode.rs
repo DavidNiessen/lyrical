@@ -1,6 +1,6 @@
 //! Decodes library files. Files are only ever opened for reading.
 
-use std::fs::File;
+use std::io::Cursor;
 use std::path::Path;
 
 use symphonia::core::codecs::audio::AudioDecoderOptions;
@@ -82,7 +82,17 @@ impl Audio {
 /// Decodes a whole file. Broken files give an error, even where the decoder
 /// itself gives up.
 pub fn decode(path: &Path) -> Result<Audio> {
-    std::panic::catch_unwind(|| read(path)).unwrap_or_else(|_| {
+    let data = std::fs::read(path).map_err(|e| Error::Decode {
+        path: path.to_path_buf(),
+        reason: e.to_string(),
+    })?;
+    decode_data(path, data)
+}
+
+/// Like [`decode`], for a file that is already in memory. The path helps to
+/// tell the format.
+pub fn decode_data(path: &Path, data: Vec<u8>) -> Result<Audio> {
+    std::panic::catch_unwind(|| read(path, data)).unwrap_or_else(|_| {
         Err(Error::Decode {
             path: path.to_path_buf(),
             reason: "the file is damaged".into(),
@@ -90,13 +100,12 @@ pub fn decode(path: &Path) -> Result<Audio> {
     })
 }
 
-fn read(path: &Path) -> Result<Audio> {
+fn read(path: &Path, data: Vec<u8>) -> Result<Audio> {
     let unreadable = |reason: String| Error::Decode {
         path: path.to_path_buf(),
         reason,
     };
-    let file = File::open(path).map_err(|e| unreadable(e.to_string()))?;
-    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+    let stream = MediaSourceStream::new(Box::new(Cursor::new(data)), Default::default());
     let mut hint = Hint::new();
     if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(extension);
