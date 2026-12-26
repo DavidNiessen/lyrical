@@ -10,6 +10,8 @@ import { Sheet } from './sheet';
 /** Seconds a title stays, and how loud a track has to be to get one. */
 const TITLE = 7;
 const LEAD = 0.55;
+/** Very fast displays skip frames, which saves power for the DJ software. */
+const SHORTEST = 1 / 150;
 
 const NIGHT = {
   colors: [
@@ -140,6 +142,7 @@ export class Stage {
   private readonly draw = (stamp: number): void => {
     this.frame = requestAnimationFrame(this.draw);
     const now = stamp / 1000;
+    if (now - this.last < SHORTEST) return;
     const step = Math.min(Math.max(now - this.last, 0), 0.05);
     this.last = now;
     const { director, look, pulse } = this;
