@@ -364,7 +364,13 @@ impl Worker {
             return Ok(true);
         }
         let id = urgent.unwrap_or_else(|| waiting[0].0);
-        self.prepare(id, waiting.len())?;
+        // Without the wish for all lyrics, only the asked ones will follow.
+        let left = if self.preferences.lyrics {
+            waiting.len().max(self.urgent.len())
+        } else {
+            self.urgent.len()
+        };
+        self.prepare(id, left)?;
         self.urgent.retain(|other| *other != id);
         Ok(true)
     }
