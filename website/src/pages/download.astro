@@ -1,0 +1,142 @@
+---
+import Base from '../layouts/Base.astro';
+import { latestRelease } from '../lib/releases';
+import { path, repo } from '../lib/paths';
+
+const release = await latestRelease();
+const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+const day = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'UTC' });
+---
+
+<Base
+  section="download"
+  title="Download Lyrical"
+  description="Installers for Lyrical, the free app that shows live lyrics and visuals for DJ sets."
+>
+  <main id="main" class="page">
+    <h1>Download Lyrical</h1>
+    {
+      release ? (
+        <>
+          <p class="intro">
+            Version {release.version}, released on {day.format(release.date)}.{' '}
+            <a href={release.url}>See what changed</a>
+          </p>
+          {release.platforms.map((platform) => (
+            <section aria-labelledby={platform.id}>
+              <h2 id={platform.id}>{platform.name}</h2>
+              <ul>
+                {platform.files.map(({ label, note, file }) => (
+                  <li>
+                    <a href={file.url}>{label}</a>
+                    <span>{note}</span>
+                    <span class="size">{megabytes(file.size)}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+          <section>
+            <h2>Before you install</h2>
+            <p>
+              The installers are not signed yet, so Windows and macOS warn you the first time you open one.
+              {release.checksums && (
+                <>
+                  {' '}
+                  To be sure that a file is the one built from the source code, compare it with{' '}
+                  <a href={release.checksums.url}>its checksum</a>.
+                </>
+              )}
+            </p>
+            <p>Lyrical is developed and tested on Windows. The macOS and Linux versions still need testers.</p>
+          </section>
+        </>
+      ) : (
+        <>
+          <p class="intro">
+            The first version is still being built, so there is nothing to install yet. It will come with
+            installers for Windows, macOS and Linux.
+          </p>
+          <p>
+            To hear about it, open <a href={repo}>the project on GitHub</a> and choose Watch, then Custom,
+            then Releases. If you'd rather not wait, you can{' '}
+            <a href={path('docs/build-from-source/')}>build it from source</a>.
+          </p>
+        </>
+      )
+    }
+  </main>
+</Base>
+
+<style>
+  .page {
+    max-width: 58rem;
+    padding: clamp(2.5rem, 9vh, 6rem) var(--edge) 5rem;
+    box-sizing: content-box;
+  }
+
+  h1 {
+    font-size: clamp(2.4rem, 6vw, 4.6rem);
+    font-weight: 800;
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+  }
+
+  h2 {
+    margin-bottom: 0.6rem;
+    font-size: 1.6rem;
+    font-weight: 750;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+
+  p {
+    max-width: 36em;
+    margin-top: 1rem;
+    font-size: 1.1rem;
+    text-wrap: pretty;
+  }
+
+  .intro {
+    margin-top: 1.4rem;
+    font-size: 1.25rem;
+  }
+
+  section {
+    margin-top: 3.2rem;
+  }
+
+  ul {
+    list-style: none;
+  }
+
+  li {
+    display: grid;
+    grid-template-columns: minmax(0, 15rem) 1fr auto;
+    gap: 0.2rem 1.5rem;
+    padding: 0.9rem 0;
+    border-top: 1px solid var(--rule);
+  }
+
+  li a {
+    font-weight: 700;
+  }
+
+  li span {
+    color: var(--quiet);
+  }
+
+  .size {
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (max-width: 40rem) {
+    li {
+      grid-template-columns: 1fr auto;
+    }
+
+    li a {
+      grid-column: 1 / -1;
+    }
+  }
+</style>
