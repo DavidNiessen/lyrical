@@ -214,8 +214,10 @@ impl Studio {
                 reference = None;
             }
         }
-        if reference.is_none() {
-            doubt(&mut lines);
+        match &reference {
+            None => doubt(&mut lines),
+            Some(text) if text.coverage >= 0.6 => distrust(&mut lines),
+            Some(_) => {}
         }
         lines.sort_by(|a, b| a.start().total_cmp(&b.start()));
         settle(&mut lines);
@@ -336,8 +338,77 @@ impl Studio {
             if score > phrase.confidence - tolerance(phrase.confidence) || sounds_right {
                 return Ok(with_score(candidate, score.max(LOST)));
             }
+            if origin == Origin::Published {
+                let segments = segments(fit, lines, &known.heard, number);
+                if let Some(mended) = self.mend(phrase, segments, emissions)? {
+                    return Ok(mended);
+                }
+            }
         }
         Ok(plain)
+    }
+
+    /// Decides line by line where a phrase follows the confirmed text. One line
+    /// that differs in this version should not cost the others.
+    fn mend(
+        &mut self,
+        phrase: &Phrase,
+        segments: Vec<Segment>,
+        emissions: &Emissions,
+    ) -> Result<Option<Vec<Sentence>>> {
+        let mut chosen: Vec<Vec<String>> = segments.iter().map(|s| s.heard.clone()).collect();
+        let mut accepted = vec![false; segments.len()];
+        let mut score = phrase.confidence;
+        let mut sound = self.aligner.likelihood(emissions, &chosen.concat());
+        for (i, segment) in segments.iter().enumerate() {
+            let Some(known) = &segment.known else {
+                continue;
+            };
+            let flat =
+                |words: &[String]| words.iter().map(|w| text::normalize(w)).collect::<String>();
+            let before = std::mem::replace(&mut chosen[i], known.clone());
+            // A different spelling needs no further proof.
+            if text::similarity(&flat(known), &flat(&before)) >= 0.8 {
+                accepted[i] = true;
+                continue;
+            }
+            let words = chosen.concat();
+            let trial = self.score(&phrase.heard, &phrase.language, &words.join(" "))?;
+            let trial_sound = self.aligner.likelihood(emissions, &words);
+            // The loss comes from this line alone, so it is judged on its length.
+            let loss = (score - trial) * words.len() as f32 / known.len() as f32;
+            tracing::debug!(
+                "{:.1}s line loses {loss:.2}, sound {:+.1}: {} / {}",
+                phrase.range.start,
+                trial_sound - sound,
+                known.join(" "),
+                before.join(" ")
+            );
+            if loss < 0.9 || (trial_sound > sound && loss < 2.2) {
+                accepted[i] = true;
+                (score, sound) = (trial, trial_sound);
+            } else {
+                chosen[i] = before;
+            }
+        }
+        if !accepted.contains(&true) {
+            return Ok(None);
+        }
+        let mended = segments.into_iter().zip(chosen).zip(accepted);
+        Ok(Some(
+            mended
+                .filter(|((_, words), _)| !words.is_empty())
+                .map(|((_, words), accepted)| Sentence {
+                    words,
+                    origin: if accepted {
+                        Origin::Published
+                    } else {
+                        Origin::Heard
+                    },
+                    score: phrase.confidence,
+                })
+                .collect(),
+        ))
     }
 
     /// Mean log probability of a text, whatever punctuation the model expects.
@@ -451,7 +522,6 @@ impl Studio {
         emissions: &Emissions,
         sentences: Vec<Sentence>,
     ) -> Vec<Line> {
-        let agreement = agreement(&self.aligner, emissions, &sentences);
         let words = all_words(&sentences);
         let spans = self.aligner.align(emissions, &words);
         let spans = complete(spans, phrase.range.end - phrase.range.start);
@@ -467,8 +537,9 @@ impl Studio {
             let words: Vec<Word> = timed.by_ref().take(sentence.words.len()).collect();
             // Words only one model hears stay off the screen until the DJ
             // says otherwise. Better no line than a wrong one.
+            let sound = words.iter().map(|w| w.confidence).sum::<f32>() / words.len().max(1) as f32;
             let unconfirmed = sentence.origin == Origin::Heard
-                && (agreement < 0.004 || (alone && sentence.score < SURE && agreement < 0.05));
+                && (sound < 0.03 || (alone && sentence.score < SURE && sound < 0.05));
             for words in wrap(words, sentence.origin) {
                 lines.push(Line {
                     hidden: sentence.score < LOST || unconfirmed,
@@ -480,6 +551,15 @@ impl Studio {
         }
         sustain(&mut lines, loudness, phrase.range.end);
         lines
+    }
+}
+
+/// Once most of a song follows its published text, a stray line that only one
+/// model hears is far more likely misheard than new.
+fn distrust(lines: &mut [Line]) {
+    for line in lines.iter_mut().filter(|l| l.origin == Origin::Heard) {
+        let sure = line.words.iter().map(|w| w.confidence).sum::<f32>();
+        line.hidden |= sure / (line.words.len() as f32) < 0.12 || line.words.len() == 1;
     }
 }
 
@@ -667,7 +747,8 @@ fn choose(phrases: &[Phrase], found: Vec<Published>) -> Choice {
         let lines: Vec<Vec<String>> = published
             .lines
             .iter()
-            .map(|l| l.split_whitespace().map(str::to_owned).collect())
+            .map(|l| sung_words(l))
+            .filter(|l| !l.is_empty())
             .collect();
         let result = fit(&clear, &lines);
         tracing::debug!(
@@ -705,6 +786,29 @@ fn choose(phrases: &[Phrase], found: Vec<Published>) -> Choice {
         lines: Vec::new(),
         probation: false,
     })
+}
+
+/// Words of a published line without shouts in brackets, such as "(yeah)".
+/// Sheets disagree about them, and they throw the models off.
+fn sung_words(line: &str) -> Vec<String> {
+    const SHOUTS: [&str; 16] = [
+        "ah", "ay", "ayy", "ey", "ha", "hey", "ho", "huh", "mm", "oh", "ooh", "uh", "whoa", "woo",
+        "yeah", "yo",
+    ];
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some((before, after)) = rest.split_once('(') {
+        let Some((inside, behind)) = after.split_once(')') else {
+            break;
+        };
+        out.push_str(before);
+        if !text::words(inside).all(|w| SHOUTS.contains(&w.as_str())) {
+            out.push_str(&format!("({inside})"));
+        }
+        rest = behind;
+    }
+    out.push_str(rest);
+    out.split_whitespace().map(str::to_owned).collect()
 }
 
 /// Text of one phrase after fitting. `None` when no known line touches it.
@@ -762,6 +866,54 @@ fn compose(
         }
     }
     known.then_some(out)
+}
+
+/// One stretch of a phrase: what was heard, and what the published text says.
+struct Segment {
+    heard: Vec<String>,
+    known: Option<Vec<String>>,
+}
+
+fn segments(fit: &Fit, lines: &[Vec<String>], heard: &[HeardWord], phrase: usize) -> Vec<Segment> {
+    let own = |range: &Range<usize>| -> Vec<String> {
+        heard[range.clone()]
+            .iter()
+            .filter(|w| w.phrase == phrase)
+            .map(|w| w.text.trim_end_matches(['.', ',', ';', ':']).to_owned())
+            .collect()
+    };
+    let mut out = Vec::new();
+    for piece in &fit.pieces {
+        let segment = match piece {
+            Piece::Heard { words } => Segment {
+                heard: own(words),
+                known: None,
+            },
+            Piece::Known {
+                line,
+                from,
+                phrases,
+                heard,
+                agreement,
+                ..
+            } => {
+                let known: Vec<String> = phrases
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| **p == phrase)
+                    .map(|(i, _)| lines[*line][from + i].clone())
+                    .collect();
+                Segment {
+                    heard: own(heard),
+                    known: (*agreement >= 0.4 && !known.is_empty()).then_some(known),
+                }
+            }
+        };
+        if !segment.heard.is_empty() || segment.known.is_some() {
+            out.push(segment);
+        }
+    }
+    out
 }
 
 fn main_language(phrases: &[Phrase]) -> Option<String> {
@@ -990,6 +1142,16 @@ mod tests {
         for text in ["Thank you for the music", "Move your body"] {
             assert!(!is_noise(text), "{text}");
         }
+    }
+
+    #[test]
+    fn drops_shouts_in_brackets() {
+        assert_eq!(
+            sung_words("Come along (yeah) with me (uh)").join(" "),
+            "Come along with me"
+        );
+        assert_eq!(sung_words("(Come along)").join(" "), "(Come along)");
+        assert!(sung_words("(Oh, oh)").is_empty());
     }
 
     #[test]

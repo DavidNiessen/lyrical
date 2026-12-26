@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "gen/libraries/webgpu_dawn.dll": "webgpu_dawn.dll",
+      "gen/libraries/dxcompiler.dll": "dxcompiler.dll"
+    }
+  }
+}
