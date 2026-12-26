@@ -1,0 +1,23 @@
+name: Pull request title
+
+# Release notes are written from commit messages, and a squash merge uses the
+# pull request title as the message.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  conventional:
+    name: Follows Conventional Commits
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|perf|revert|docs|refactor|test|build|ci|chore|style)(\([a-z0-9-]+\))?!?: .+'
+          if [[ ! "$TITLE" =~ $pattern ]]; then
+            echo "::error::\"$TITLE\" is not a conventional title. Try something like \"fix: keep lyrics in time after a cue jump\"."
+            exit 1
+          fi
