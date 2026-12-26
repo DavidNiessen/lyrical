@@ -32,6 +32,6 @@ Lyrical stops writing while a set is running and leaves the computer to your sho
 
 ## Look over the results
 
-Tracks with lines that Lyrical isn't sure about are collected under **To check**. Those lines stay hidden until you decide. See [Correct the lyrics](/lyrical/docs/correct-lyrics/) for how to fix them.
+Tracks with lines that Lyrical isn't sure about are collected under **To check**. Those lines stay hidden until you decide. See [Correct the lyrics](/docs/correct-lyrics/) for how to fix them.
 
 Very chopped or unclear vocals stay without text. Lyrical shows no words there rather than wrong ones.

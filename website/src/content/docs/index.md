@@ -26,7 +26,7 @@ So Lyrical compares published lyrics with the vocals in your file, and only uses
 
 Lyrical listens to your mix and compares it with your indexed library. That tells it which track is playing and where in the track you are.
 
-Because it works from sound, it doesn't need a connection to your DJ software. It is designed to work with any program, controller or player whose sound can reach the computer. [Connect the sound](/lyrical/docs/connect-the-sound/) shows the ways to do that.
+Because it works from sound, it doesn't need a connection to your DJ software. It is designed to work with any program, controller or player whose sound can reach the computer. [Connect the sound](/docs/connect-the-sound/) shows the ways to do that.
 
 ## On the screen
 
