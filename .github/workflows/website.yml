@@ -40,6 +40,7 @@ jobs:
           # Read-only, used to list release files on the download page.
           GITHUB_TOKEN: ${{ github.token }}
       - run: npm run check:links
+      - run: npm run check:clicks
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5
         with:

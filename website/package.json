@@ -12,7 +12,8 @@
     "preview": "astro preview",
     "check": "astro check && npm test",
     "test": "node --test \"test/**/*.test.ts\"",
-    "check:links": "node scripts/check-links.mjs"
+    "check:links": "node scripts/check-links.mjs",
+    "check:clicks": "node scripts/check-clicks.mjs"
   },
   "dependencies": {
     "@fontsource-variable/mona-sans": "^6.0.0",
@@ -21,6 +22,7 @@
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@types/node": "^24.19.5",
+    "playwright-core": "^1.66.1",
     "typescript": "^6.0.3"
   }
 }

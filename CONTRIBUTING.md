@@ -56,7 +56,10 @@ Checks:
 npm run check
 npm run build
 npm run check:links
+npm run check:clicks
 ```
+
+The last one clicks through the built site in Chrome and fails when something covers a link. Set `CHROME_PATH` to use another Chromium.
 
 - Docs are Markdown files in `website/src/content/docs`. The `order` at the top of a file sets its place in the sidebar.
 - The sleeves on the landing page are drawn in `website/art`. After changing one, run `node scripts/render-covers.mjs`, which needs Playwright.
