@@ -19,6 +19,30 @@ pub struct Audio {
 }
 
 impl Audio {
+    /// A wave file with 16 bits per sample.
+    pub fn to_wave(&self) -> Vec<u8> {
+        let size = self.left.len() as u32 * 4;
+        let mut out = Vec::with_capacity(44 + size as usize);
+        out.extend(b"RIFF");
+        out.extend((36 + size).to_le_bytes());
+        out.extend(b"WAVEfmt ");
+        out.extend(16u32.to_le_bytes());
+        out.extend(1u16.to_le_bytes());
+        out.extend(2u16.to_le_bytes());
+        out.extend(self.rate.to_le_bytes());
+        out.extend((self.rate * 4).to_le_bytes());
+        out.extend(4u16.to_le_bytes());
+        out.extend(16u16.to_le_bytes());
+        out.extend(b"data");
+        out.extend(size.to_le_bytes());
+        for (left, right) in self.left.iter().zip(&self.right) {
+            for sample in [left, right] {
+                out.extend(((sample.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes());
+            }
+        }
+        out
+    }
+
     /// The part between two moments in seconds.
     pub fn cut(&self, from: f64, to: f64) -> Audio {
         let at =

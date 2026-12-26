@@ -21,6 +21,8 @@ pub enum Piece {
         from: usize,
         to: usize,
         phrases: Vec<usize>,
+        /// Indexes of the heard words this explains.
+        heard: std::ops::Range<usize>,
         /// Share of the words that were heard this way.
         agreement: f32,
     },
@@ -195,6 +197,7 @@ fn collect(
                         from: *word,
                         to: *word,
                         phrases: Vec::new(),
+                        heard: at..at,
                         agreement: 0.0,
                     });
                     hits.push(0.0);
@@ -203,12 +206,23 @@ fn collect(
                     matched += 1;
                     *hits.last_mut().expect("pushed with the piece") += 1.0;
                 }
-                if let Some(Piece::Known { to, phrases, .. }) = pieces.last_mut() {
+                if let Some(Piece::Known {
+                    to, phrases, heard, ..
+                }) = pieces.last_mut()
+                {
                     *to = word + 1;
                     phrases.push(phrase);
+                    if step == Step::Match {
+                        *heard = heard.start.min(at - 1)..at;
+                    }
                 }
             }
-            Step::Extra | Step::None => {}
+            Step::Extra => {
+                if let Some(Piece::Known { heard, .. }) = pieces.last_mut() {
+                    *heard = heard.start.min(at - 1)..at;
+                }
+            }
+            Step::None => {}
         }
         previous_state = state;
     }

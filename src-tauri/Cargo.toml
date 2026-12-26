@@ -1,0 +1,30 @@
+[package]
+name = "lyrical"
+description = "Live lyrics and visuals for DJ sets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+lyrical-core.workspace = true
+# Not used directly. Cargo then runs its build script before ours, which
+# collects the libraries that have to ship with the app.
+ort-sys = "=2.0.0-rc.15"
+parking_lot = "0.12.5"
+rayon = "1.12.0"
+serde = { version = "1.0.230", features = ["derive"] }
+tauri = { version = "2.13.1", features = [] }
+tauri-plugin-dialog = "2.8.4"
+tauri-plugin-opener = "2.7.3"
+tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-window-state = "2.5.0"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
