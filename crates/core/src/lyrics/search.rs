@@ -20,6 +20,8 @@ pub struct Published {
     pub title: String,
     pub artist: String,
     pub lines: Vec<String>,
+    /// Title and artist agree with the file's tags. A hint, never proof.
+    pub named_alike: bool,
 }
 
 #[derive(Deserialize)]
@@ -67,7 +69,14 @@ impl Search {
                 if lines.is_empty() || known {
                     continue;
                 }
+                let named_alike = is_named_alike(
+                    title,
+                    artist,
+                    entry.track_name.as_deref().unwrap_or_default(),
+                    entry.artist_name.as_deref().unwrap_or_default(),
+                );
                 found.push(Published {
+                    named_alike,
                     id: entry.id,
                     title: entry.track_name.unwrap_or_default(),
                     artist: entry.artist_name.unwrap_or_default(),
@@ -113,6 +122,17 @@ impl Search {
         }
         Err(Error::Network("lyrics search is busy".into()))
     }
+}
+
+fn is_named_alike(title: &str, artist: &str, other_title: &str, other_artist: &str) -> bool {
+    let flat = |name: &str| text::words(name).collect::<Vec<_>>().join(" ");
+    let theirs = songs(other_title).first().map(|s| flat(s));
+    let same_song = songs(title).iter().any(|s| Some(flat(s)) == theirs);
+    let ours: Vec<String> = split_artists(artist).iter().map(|a| flat(a)).collect();
+    let same_artist = split_artists(other_artist)
+        .iter()
+        .any(|a| ours.contains(&flat(a)));
+    same_song && same_artist
 }
 
 fn lines(plain: &str) -> Vec<String> {

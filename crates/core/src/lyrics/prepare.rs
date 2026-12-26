@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use super::fit::{Fit, HeardWord, Piece, fit};
 use super::phrases::Loudness;
@@ -28,6 +29,8 @@ const RATE: u32 = 16_000;
 const SURE: f32 = -0.45;
 /// Below this it is guessing.
 const LOST: f32 = -0.95;
+/// Support from the audio that a doubtful text needs, in nats per token.
+const DOUBTFUL_GAIN: f32 = 1.3;
 
 /// Files of the speech models.
 #[derive(Clone, Debug)]
@@ -115,6 +118,7 @@ impl Studio {
         let loudness = Loudness::of(&vocals.samples, RATE);
         let ranges = loudness.phrases(28.0);
         let steps = ranges.len().max(1) as f32;
+        let begun = Instant::now();
         let mut phrases = Vec::new();
         for (i, range) in ranges.into_iter().enumerate() {
             if !progress(i as f32 / steps * 0.8) {
@@ -138,28 +142,80 @@ impl Studio {
         }
         phrases.retain(|p| p.confidence > LOST - 0.35 && !is_noise(&p.text));
 
-        let (reference, published) = choose(&phrases, lookup());
-        let known = Known::new(&phrases, published);
-        let silence = self.transcriber.listen(&[0.0; RATE as usize])?;
-        let mut priors = HashMap::new();
+        tracing::debug!(
+            "{} phrases heard after {:.1?}",
+            phrases.len(),
+            begun.elapsed()
+        );
+        let found = lookup();
+        tracing::debug!("{} texts found after {:.1?}", found.len(), begun.elapsed());
+        let Choice {
+            mut reference,
+            lines: published,
+            probation,
+        } = choose(&phrases, found);
+        let known = Known::new(&phrases, published, probation);
+        let mut ears = Ears {
+            silence: self.transcriber.listen(&[0.0; RATE as usize])?,
+            priors: HashMap::new(),
+        };
         let mut lines = Vec::new();
-        for number in 0..phrases.len() {
+        for (number, phrase) in phrases.iter().enumerate() {
             if !progress(0.8 + 0.2 * number as f32 / phrases.len() as f32) {
                 return Err(Error::Cancelled);
             }
-            let range = &phrases[number].range;
-            let from = (range.start * RATE as f64) as usize;
-            let to = ((range.end * RATE as f64) as usize).min(vocals.samples.len());
-            let emissions = self.aligner.listen(&vocals.samples[from..to])?;
-            let mut sentences = self.rewrite(&phrases[number], number, &known, &emissions)?;
-            if self.is_doubtful(&emissions, &sentences) {
-                if let Some(better) =
-                    self.recognize(&phrases[number], &known, &silence, &mut priors)?
-                {
-                    sentences = better;
+            let emissions = self.listen(vocals, &phrase.range)?;
+            let sentences = self.rewrite(phrase, number, &known, &emissions)?;
+            if !self.is_doubtful(&emissions, &sentences) {
+                lines.extend(self.time(&loudness, phrase, &emissions, sentences));
+                continue;
+            }
+            // Short pieces are easier to match against single lines.
+            let length = phrase.range.end - phrase.range.start;
+            let pieces = if length > 9.0 {
+                loudness.within(&phrase.range, 7.0)
+            } else {
+                Vec::new()
+            };
+            let mut found = Vec::new();
+            for range in pieces {
+                let Some(piece) = self.hear(vocals, range)? else {
+                    continue;
+                };
+                if let Some(better) = self.recognize(&piece, &known, &mut ears)? {
+                    let emissions = self.listen(vocals, &piece.range)?;
+                    found.extend(self.time(&loudness, &piece, &emissions, better));
                 }
             }
-            lines.extend(self.time(&loudness, &phrases[number], &emissions, sentences));
+            if !found.is_empty() {
+                lines.extend(found);
+                continue;
+            }
+            let better = if length > 9.0 {
+                None
+            } else {
+                self.recognize(phrase, &known, &mut ears)?
+            };
+            let sentences = match better {
+                Some(better) => better,
+                None => self.question(phrase, sentences, &mut ears)?,
+            };
+            lines.extend(self.time(&loudness, phrase, &emissions, sentences));
+        }
+        tracing::debug!("decided after {:.1?}", begun.elapsed());
+        if probation {
+            let proofs = lines
+                .iter()
+                .filter(|l: &&Line| l.origin == Origin::Published)
+                .count();
+            tracing::debug!("{proofs} lines speak for the unconfirmed text");
+            if proofs < 3 {
+                lines.retain(|l| l.origin != Origin::Published);
+                reference = None;
+            }
+        }
+        if reference.is_none() {
+            doubt(&mut lines);
         }
         lines.sort_by(|a, b| a.start().total_cmp(&b.start()));
         settle(&mut lines);
@@ -232,6 +288,9 @@ impl Studio {
             (&known.by_published, &known.published, Origin::Published),
             (&known.by_own, &known.own, Origin::Repeated),
         ] {
+            if origin == Origin::Published && known.probation {
+                continue;
+            }
             let Some(candidate) = compose(fit, lines, &known.heard, number, origin) else {
                 continue;
             };
@@ -278,49 +337,92 @@ impl Studio {
         score < SURE || agreement(&self.aligner, emissions, sentences) < 0.05
     }
 
+    fn listen(&mut self, vocals: &Vocals, range: &Range<f64>) -> Result<Emissions> {
+        let from = (range.start * RATE as f64) as usize;
+        let to = ((range.end * RATE as f64) as usize).min(vocals.samples.len());
+        self.aligner.listen(&vocals.samples[from..to])
+    }
+
+    /// What the audio adds to the odds of a text over how likely the words
+    /// are anyway. Near zero for text the model would write for silence too.
+    fn gain(&mut self, phrase: &Phrase, text: &str, ears: &mut Ears) -> Result<(f32, f32)> {
+        let score = self
+            .transcriber
+            .score(&phrase.heard, &phrase.language, text)?;
+        let prior = match ears.priors.get(text) {
+            Some(prior) => *prior,
+            None => {
+                let prior = self
+                    .transcriber
+                    .score(&ears.silence, &phrase.language, text)?;
+                ears.priors.insert(text.to_owned(), prior);
+                prior
+            }
+        };
+        Ok((score - prior, score))
+    }
+
+    /// Marks text that the audio hardly supports as a guess.
+    fn question(
+        &mut self,
+        phrase: &Phrase,
+        mut sentences: Vec<Sentence>,
+        ears: &mut Ears,
+    ) -> Result<Vec<Sentence>> {
+        let text = join(&sentences);
+        let (gain, score) = self.gain(phrase, &text, ears)?;
+        tracing::debug!(
+            "{:.1}s questioned, gain {gain:.2} score {score:.2}: {text}",
+            phrase.range.start
+        );
+        if gain < DOUBTFUL_GAIN {
+            for sentence in &mut sentences {
+                sentence.score = sentence.score.min(LOST - 0.01);
+            }
+        }
+        Ok(sentences)
+    }
+
     /// Decides which known line a barely audible phrase is. Picking from the
     /// song's own lines works long after open transcription has failed.
     fn recognize(
         &mut self,
         phrase: &Phrase,
         known: &Known,
-        silence: &Heard,
-        priors: &mut HashMap<String, f32>,
+        ears: &mut Ears,
     ) -> Result<Option<Vec<Sentence>>> {
         let seconds = phrase.range.end - phrase.range.start;
-        let mut ranked: Vec<(f32, f32, Vec<Sentence>)> = Vec::new();
-        for candidate in known.candidates(seconds) {
-            let text = join(&candidate);
-            let score = self.score(&phrase.heard, &phrase.language, &text)?;
-            let prior = match priors.get(&text) {
-                Some(prior) => *prior,
-                None => {
-                    let prior = self.score(silence, &phrase.language, &text)?;
-                    priors.insert(text, prior);
-                    prior
-                }
-            };
-            // What the audio adds over how likely the words are anyway.
-            ranked.push((score - prior, score, candidate));
+        if known.pool().0.len() < 2 {
+            return Ok(None);
+        }
+        let mut ranked = Vec::new();
+        for candidate in known.lines(seconds) {
+            let (gain, score) = self.gain(phrase, &join(&candidate.sentences), ears)?;
+            ranked.push((gain, score, candidate));
         }
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (gain, score, candidate) in ranked.iter().take(3) {
-            tracing::debug!(
-                "{:.1}s doubtful, gain {gain:.2} score {score:.2}: {} / {}",
-                phrase.range.start,
-                join(candidate),
-                phrase.text
-            );
-        }
-        let Some((gain, score, best)) = ranked.first().cloned() else {
+        let Some((_, _, first)) = ranked.first() else {
             return Ok(None);
         };
+        for candidate in known.extensions(first.line, seconds) {
+            let (gain, score) = self.gain(phrase, &join(&candidate.sentences), ears)?;
+            ranked.push((gain, score, candidate));
+        }
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let (gain, score, best) = &ranked[0];
+        let text = join(&best.sentences);
         let runner_up = ranked
             .iter()
-            .find(|(_, _, other)| !overlaps(&join(other), &join(&best)))
+            .find(|(_, _, other)| !overlaps(&join(&other.sentences), &text))
             .map_or(0.0, |(gain, _, _)| *gain);
-        let accepted = gain > 1.5 && gain > runner_up + 0.4 && score > -1.6;
-        Ok(accepted.then(|| with_score(best, score.max(LOST))))
+        tracing::debug!(
+            "{:.1}s doubtful, gain {gain:.2} score {score:.2} next {runner_up:.2}: {text} / {}",
+            phrase.range.start,
+            phrase.text
+        );
+        let needed = if known.probation { 1.9 } else { DOUBTFUL_GAIN };
+        let accepted = *gain > needed && *gain > runner_up + 0.6;
+        Ok(accepted.then(|| with_score(best.sentences.clone(), score.max(LOST))))
     }
 
     fn time(
@@ -340,12 +442,14 @@ impl Studio {
             end: phrase.range.start + span.end,
             confidence: span.confidence,
         });
+        let alone = timed.len() == 1;
         let mut lines = Vec::new();
         for sentence in sentences {
             let words: Vec<Word> = timed.by_ref().take(sentence.words.len()).collect();
             // Words only one model hears stay off the screen until the DJ
             // says otherwise. Better no line than a wrong one.
-            let unconfirmed = sentence.origin == Origin::Heard && agreement < 0.02;
+            let unconfirmed = sentence.origin == Origin::Heard
+                && (agreement < 0.004 || (alone && sentence.score < SURE && agreement < 0.05));
             for words in wrap(words, sentence.origin) {
                 lines.push(Line {
                     hidden: sentence.score < LOST || unconfirmed,
@@ -375,10 +479,11 @@ struct Known {
     own: Vec<Vec<String>>,
     by_published: Fit,
     by_own: Fit,
+    probation: bool,
 }
 
 impl Known {
-    fn new(phrases: &[Phrase], published: Vec<Vec<String>>) -> Self {
+    fn new(phrases: &[Phrase], published: Vec<Vec<String>>, probation: bool) -> Self {
         let heard = heard_words(phrases);
         let own: Vec<Vec<String>> = phrases
             .iter()
@@ -392,42 +497,80 @@ impl Known {
             heard,
             published,
             own,
+            probation,
         }
     }
 
-    /// What could be sung within a phrase of this length.
-    fn candidates(&self, seconds: f64) -> Vec<Vec<Sentence>> {
-        let (lines, origin) = if self.published.is_empty() {
+    fn pool(&self) -> (&[Vec<String>], Origin) {
+        if self.published.is_empty() {
             (&self.own, Origin::Repeated)
         } else {
             (&self.published, Origin::Published)
-        };
-        let sentence = |words: &Vec<String>| Sentence {
-            words: words.clone(),
-            origin,
-            score: 0.0,
-        };
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for (i, line) in lines.iter().enumerate() {
-            let mut options = vec![vec![sentence(line)]];
-            if let Some(next) = lines.get(i + 1) {
-                options.push(vec![sentence(line), sentence(next)]);
-            }
-            options.push(vec![sentence(line), sentence(line)]);
-            for option in options {
-                let words = option.iter().map(|s| s.words.len()).sum::<usize>() as f64;
-                let key: Vec<String> = text::words(&join(&option)).collect();
-                // Nobody sings eight words a second, or one in ten.
-                let singable = words / seconds < 6.0 && seconds / words < 4.0;
-                if singable && words > 1.0 && seen.insert(key) {
-                    out.push(option);
-                }
-            }
         }
-        out.truncate(160);
-        out
     }
+
+    fn candidate(&self, line: usize, numbers: &[usize]) -> Candidate {
+        let (lines, origin) = self.pool();
+        Candidate {
+            line,
+            sentences: numbers
+                .iter()
+                .map(|n| Sentence {
+                    words: lines[*n].clone(),
+                    origin,
+                    score: 0.0,
+                })
+                .collect(),
+        }
+    }
+
+    /// Single lines that could be sung within a phrase of this length.
+    fn lines(&self, seconds: f64) -> Vec<Candidate> {
+        let mut seen = HashSet::new();
+        (0..self.pool().0.len())
+            .map(|line| self.candidate(line, &[line]))
+            .filter(|c| c.fits(seconds))
+            .filter(|c| seen.insert(text::words(&join(&c.sentences)).collect::<Vec<_>>()))
+            .take(90)
+            .collect()
+    }
+
+    /// The same line twice, or together with its neighbours.
+    fn extensions(&self, line: usize, seconds: f64) -> Vec<Candidate> {
+        let mut options = vec![vec![line, line]];
+        if line > 0 {
+            options.push(vec![line - 1, line]);
+        }
+        if line + 1 < self.pool().0.len() {
+            options.push(vec![line, line + 1]);
+        }
+        options
+            .into_iter()
+            .map(|numbers| self.candidate(line, &numbers))
+            .filter(|c| c.fits(seconds))
+            .collect()
+    }
+}
+
+/// Known text that may explain a doubtful phrase.
+#[derive(Clone)]
+struct Candidate {
+    line: usize,
+    sentences: Vec<Sentence>,
+}
+
+impl Candidate {
+    /// Nobody sings six words a second, or one in four.
+    fn fits(&self, seconds: f64) -> bool {
+        let words = self.sentences.iter().map(|s| s.words.len()).sum::<usize>() as f64;
+        words > 1.0 && words / seconds < 6.0 && seconds / words < 4.0
+    }
+}
+
+/// What the transcriber expects before hearing anything.
+struct Ears {
+    silence: Heard,
+    priors: HashMap<String, f32>,
 }
 
 fn all_words(sentences: &[Sentence]) -> Vec<String> {
@@ -485,13 +628,22 @@ fn heard_words(phrases: &[Phrase]) -> Vec<HeardWord> {
         .collect()
 }
 
+/// Published text and how far it can be trusted.
+struct Choice {
+    reference: Option<Reference>,
+    lines: Vec<Vec<String>>,
+    /// Title and artist fit, but the voice was too unclear to tell. The text
+    /// has to prove itself line by line.
+    probation: bool,
+}
+
 /// Picks the published text that explains the transcript, if any does.
-fn choose(phrases: &[Phrase], found: Vec<Published>) -> (Option<Reference>, Vec<Vec<String>>) {
+fn choose(phrases: &[Phrase], found: Vec<Published>) -> Choice {
     let clear: Vec<HeardWord> = heard_words(phrases)
         .into_iter()
         .filter(|w| phrases[w.phrase].confidence > SURE)
         .collect();
-    let mut best: Option<(f32, Reference, Vec<Vec<String>>)> = None;
+    let mut best: Option<(f32, Choice)> = None;
     for published in found {
         let lines: Vec<Vec<String>> = published
             .lines
@@ -508,26 +660,32 @@ fn choose(phrases: &[Phrase], found: Vec<Published>) -> (Option<Reference>, Vec<
         );
         // Short vocal hooks need to match almost entirely.
         let needed = if clear.len() < 12 { 0.85 } else { 0.55 };
-        if result.matched < 3 || result.coverage < needed {
+        let confirmed = result.matched >= 3 && result.coverage >= needed;
+        if !confirmed && !published.named_alike {
             continue;
         }
-        if best
-            .as_ref()
-            .is_none_or(|(c, _, _)| result.coverage > *c + 0.005)
-        {
+        // Any confirmed text beats every unconfirmed one.
+        let rank = result.coverage + if confirmed { 1.0 } else { 0.0 };
+        if best.as_ref().is_none_or(|(r, _)| rank > *r + 0.005) {
             let reference = Reference {
                 id: published.id,
                 title: published.title,
                 artist: published.artist,
                 coverage: result.coverage,
             };
-            best = Some((result.coverage, reference, lines));
+            let choice = Choice {
+                reference: Some(reference),
+                lines,
+                probation: !confirmed,
+            };
+            best = Some((rank, choice));
         }
     }
-    match best {
-        Some((_, reference, lines)) => (Some(reference), lines),
-        None => (None, Vec::new()),
-    }
+    best.map(|(_, choice)| choice).unwrap_or(Choice {
+        reference: None,
+        lines: Vec::new(),
+        probation: false,
+    })
 }
 
 /// Text of one phrase after fitting. `None` when no known line touches it.
@@ -744,6 +902,33 @@ fn sustain(lines: &mut [Line], loudness: &Loudness, end: f64) {
         if limit - word.end < 0.12 && limit > word.end {
             word.end = limit;
         }
+    }
+}
+
+/// Hides guesses in tracks where no published text backs the transcript.
+fn doubt(lines: &mut [Line]) {
+    let sure = |l: &Line| {
+        let fit = l.words.iter().map(|w| w.confidence).sum::<f32>() / l.words.len().max(1) as f32;
+        (fit, l.confidence)
+    };
+    let weight = |l: &Line| l.words.len() as f32;
+    let total: f32 = lines.iter().map(weight).sum();
+    let solid: f32 = lines
+        .iter()
+        .filter(|l| {
+            let (fit, confidence) = sure(l);
+            confidence > 0.8 || (confidence > 0.7 && fit > 0.2)
+        })
+        .map(weight)
+        .sum();
+    // Where most of a track makes no sense, the rest is probably luck.
+    let garbled = solid < total * 0.5;
+    for line in lines {
+        let (fit, confidence) = sure(line);
+        let believable = confidence > 0.85
+            || (confidence > 0.7 && fit > if garbled { 0.3 } else { 0.05 })
+            || (confidence > 0.55 && fit > 0.3 && !garbled);
+        line.hidden |= !believable;
     }
 }
 

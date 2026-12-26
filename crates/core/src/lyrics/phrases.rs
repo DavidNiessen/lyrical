@@ -99,6 +99,16 @@ impl Loudness {
             .collect()
     }
 
+    /// Cuts a phrase into shorter ones at its quietest moments.
+    pub fn within(&self, range: &Range<f64>, longest: f64) -> Vec<Range<f64>> {
+        let run =
+            (range.start / STEP) as usize..((range.end / STEP) as usize).min(self.levels.len());
+        self.split(run, (longest / STEP) as usize)
+            .into_iter()
+            .map(|r| r.start as f64 * STEP..r.end as f64 * STEP)
+            .collect()
+    }
+
     /// Cuts a run at its quietest moments until every piece fits.
     fn split(&self, run: Range<usize>, limit: usize) -> Vec<Range<usize>> {
         if run.len() <= limit {
