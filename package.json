@@ -24,19 +24,19 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "^6.0.0",
-    "@fontsource-variable/mona-sans": "^6.0.0",
+    "@fontsource-variable/inter": "^6.0.1",
+    "@fontsource-variable/mona-sans": "^6.0.1",
     "@tauri-apps/api": "^2.13.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1",
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
-    "oxlint": "^1.99.0",
+    "oxlint": "^1.100.0",
     "prettier": "^3.10.3",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
