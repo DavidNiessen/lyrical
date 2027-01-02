@@ -16,8 +16,8 @@
     "check:clicks": "node scripts/check-clicks.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/mona-sans": "^6.0.0",
-    "astro": "^7.5.3"
+    "@fontsource-variable/mona-sans": "^6.0.1",
+    "astro": "^7.5.5"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
